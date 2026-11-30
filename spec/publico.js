@@ -46,8 +46,11 @@ function sembrar(corte) {
     // Adherente y sponsor
     mov({id:"m6", fecha:"2026-03-20", cod:"6",  cat:"Publicidad, Aportes y Sponsors", ingreso:1200000, adherente:"GONZALEZ"}),
     // Peña
-    mov({id:"m7", fecha:"2026-03-22", cod:"54", cat:"Peñas y Eventos", ingreso:800000, eventoId:"e1"}),
-    mov({id:"m8", fecha:"2026-03-22", cod:"55", cat:"Peñas y Eventos", egreso:300000,  eventoId:"e1"}),
+    mov({id:"m7", fecha:"2026-03-22", cod:"54", cat:"Eventos", ingreso:800000, eventoId:"e1"}),
+    mov({id:"m8", fecha:"2026-03-22", cod:"55", cat:"Eventos", egreso:300000,  eventoId:"e1"}),
+    // Inscripciones y premios (torneo) entran en el neto del evento
+    mov({id:"m11", fecha:"2026-03-22", cod:"63", cat:"Eventos", ingreso:150000, eventoId:"e1"}),
+    mov({id:"m12", fecha:"2026-03-22", cod:"64", cat:"Eventos", egreso:100000,  eventoId:"e1"}),
     // Movilidad
     mov({id:"m9", fecha:"2026-03-25", cod:"15", cat:"Movilidad", egreso:250000}),
     // Posterior al corte
@@ -99,7 +102,7 @@ igual("entradas necesarias", q.abrirCancha.entradasNecesarias, Math.round(400000
 
 // ── 5 · Peñas y plantel ────────────────────────────────────────
 seccion("5 · Peñas y plantel");
-igual("la peña va por el neto", q.eventos[0].monto, 500000);
+igual("el evento va por el neto (incluye inscripciones y premios)", q.eventos[0].monto, 550000);
 igual("nombre de la peña", q.eventos[0].nombre, "Peña de marzo");
 const plantel = {};
 q.plantel.detalle.forEach(x => plantel[x.nombre.slice(0, 9)] = x.monto);

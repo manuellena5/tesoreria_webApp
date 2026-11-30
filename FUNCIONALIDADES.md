@@ -63,7 +63,7 @@ conciliación contra el saldo real, con signo en `MontoFinal`).
 
 Categorías padre: Ingresos de cancha · Ingresos varios · Publicidad, Aportes y Sponsors ·
 Jugadores y Cuerpo Técnico · Gastos Médicos · Gastos Operativos Cancha · Obras y Mant. Cancha ·
-Indumentaria y Equipamiento · Administrativos y Financieros · Movilidad · Peñas y Eventos ·
+Indumentaria y Equipamiento · Administrativos y Financieros · Movilidad · Eventos ·
 Otros / Internos · Internos.
 
 ---
@@ -141,7 +141,10 @@ Otros / Internos · Internos.
   movimiento cargado a un grupo que lo incluye entra con **su parte** (monto ÷ miembros, mismo
   reparto que Resumen › Jugadores, ver `miembrosDelMovimiento`) y la marca "(1/N de GRUPO)", también
   en el Excel; buscando por el nombre del grupo va entero.
-- Eventos (peñas): resumen por evento (rubros 54–62 con `EventoID`).
+- Eventos (peñas, torneos): resumen por evento (rubros 54–64 con `EventoID`). Rubros
+  `EVENTO - …`: buffet, gastos buffet, ingreso tarjetas, gastos comida, show, colaboraciones,
+  retiros, otros gastos, otros ingresos, inscripciones (63) y premios (64). Todos suman al
+  Total Neto del evento.
 
 ### 3.4 Entidades (sub-pestañas)
 - **Jugadores:** alta, renombrar (cascada por ID), baja lógica.
@@ -151,7 +154,7 @@ Otros / Internos · Internos.
   asociación rápida de movimientos a un partido.
 - **Cobros** (Config Jugadores): montos por rol, frecuencia, alias, celular, apodo, día de pago,
   rubro de sueldo, premios.
-- **Eventos:** peñas y eventos.
+- **Eventos:** peñas, torneos y otros eventos.
 - **Granos:** reserva de granos del campo — stock por grano, cosechas, pedidos de liquidación,
   cobros (venta con su movimiento de ingreso y precio por tonelada), ajustes (comisión),
   historial. Secciones plegables.
@@ -291,6 +294,7 @@ cargan el `<script>` de index.html en Node.
 | grupos.js | Integrantes de grupo guardados en el movimiento (alta, edición, Fijar integrantes) |
 | adherentes.js | Cuota neta de adherentes: devoluciones de rubro 6 restan, otros rubros no |
 | pendientes.js | Cola offline: borrar altas y ediciones pendientes, que la cola no se trabe |
+| eventos.js | Rubros de eventos 54–64: catálogos front/back iguales y `migrarRubrosEventos` |
 
 ---
 
@@ -310,6 +314,7 @@ a partir del historial de git.
 
 | Fecha | Cambio |
 |---|---|
+| 2026-11-30 | Rubros de eventos: 54–62 pasan de `PEÑA-…` / "Peñas y Eventos" a `EVENTO - …` / "Eventos"; nuevos 63 EVENTO - INSCRIPCIONES y 64 EVENTO - PREMIOS (columnas nuevas en Resumen › Eventos y en el neto del sitio público). `migrarRubrosEventos()` reescribe el nombre y la categoría en los movimientos viejos. El rubro 7 (PEÑAS - INGRESOS VARIOS) queda deshabilitado (`legacy`): no se ofrece al cargar. |
 | 2026-11-18 | Adherentes: los egresos de rubro 6 con adherente elegido (devoluciones) restan de su cuota; la planilla muestra ingreso − egreso. |
 | 2026-11-04 | Cola offline: borrar una edición pendiente la borra también en el servidor (antes reaparecía al refrescar); un error del servidor con "failed" en el texto ya no traba la cola; se reintenta al volver a la app y tras cada guardado. |
 | 2026-11-04 | Imp. déb/créd: un sueldo pagado neto de un descuento con contrapartida paga sobre lo transferido y el ingreso del descuento no paga; la tarjeta del mes muestra "descuentos de sueldo". La EPE ya no figura como exenta. |

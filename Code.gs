@@ -258,15 +258,17 @@ const RUBROS_MAP = {
   "39":  { nombre:"SALDO NOCTURNO",                       cat:"Otros | Internos" },
   "49":  { nombre:"TRANSFERENCIA ENTRE CUENTAS",          cat:"Internos" },
   "50":  { nombre:"SALDO INICIAL / APERTURA",             cat:"Internos" },
-  "54":  { nombre:"PEÑA-BUFFET",                          cat:"Peñas y Eventos" },
-  "55":  { nombre:"PEÑA-GASTOS BUFFET",                   cat:"Peñas y Eventos" },
-  "56":  { nombre:"PEÑA-INGRESO TARJETAS",                cat:"Peñas y Eventos" },
-  "57":  { nombre:"PEÑA-GASTOS COMIDA",                   cat:"Peñas y Eventos" },
-  "58":  { nombre:"PEÑA-SHOW",                            cat:"Peñas y Eventos" },
-  "59":  { nombre:"PEÑA-COLABORACIONES",                  cat:"Peñas y Eventos" },
-  "60":  { nombre:"PEÑA-RETIROS",                         cat:"Peñas y Eventos" },
-  "61":  { nombre:"PEÑA-OTROS GASTOS",                    cat:"Peñas y Eventos" },
-  "62":  { nombre:"PEÑA-OTROS INGRESOS",                  cat:"Peñas y Eventos" },
+  "54":  { nombre:"EVENTO - BUFFET",                      cat:"Eventos" },
+  "55":  { nombre:"EVENTO - GASTOS BUFFET",               cat:"Eventos" },
+  "56":  { nombre:"EVENTO - INGRESO TARJETAS",            cat:"Eventos" },
+  "57":  { nombre:"EVENTO - GASTOS COMIDA",               cat:"Eventos" },
+  "58":  { nombre:"EVENTO - SHOW",                        cat:"Eventos" },
+  "59":  { nombre:"EVENTO - COLABORACIONES",              cat:"Eventos" },
+  "60":  { nombre:"EVENTO - RETIROS",                     cat:"Eventos" },
+  "61":  { nombre:"EVENTO - OTROS GASTOS",                cat:"Eventos" },
+  "62":  { nombre:"EVENTO - OTROS INGRESOS",              cat:"Eventos" },
+  "63":  { nombre:"EVENTO - INSCRIPCIONES",               cat:"Eventos" },
+  "64":  { nombre:"EVENTO - PREMIOS",                     cat:"Eventos" },
 };
 
 // ════════════════════════════════════════════════════════════
@@ -384,7 +386,7 @@ const PUB_RUBROS_ENTRADAS = ["1", "4"];              // entradas y tribuna
 const PUB_RUBROS_BUFFET   = ["2"];
 const PUB_RUBROS_CANCHA   = ["12", "13", "14b", "36"]; // árbitros, policía, filmación, médico
 const PUB_CATS_FUERA_PARTIDO = ["Movilidad", "Jugadores y Cuerpo Técnico"];
-const PUB_RUBROS_PENA     = ["54","55","56","57","58","59","60","61","62"];
+const PUB_RUBROS_PENA     = ["54","55","56","57","58","59","60","61","62","63","64"];
 
 function pubLeer_(sheet, cols) {
   const all = getOrCreateSheet(sheet, cols).getDataRange().getValues();
@@ -522,7 +524,7 @@ function pubArmarPeriodo_(sem, partidos, eventos) {
                         : "Las entradas solas no alcanzan: la diferencia la cubren el buffet, la parrilla y los sponsors." };
   }
 
-  // ── Peñas y eventos ──
+  // ── Eventos (peñas, torneos) ──
   const evAcum = {};
   movs.forEach(m => {
     if (!m.eventoId || !eventos[m.eventoId]) return;
@@ -532,7 +534,7 @@ function pubArmarPeriodo_(sem, partidos, eventos) {
   p.eventos = Object.keys(evAcum)
     .sort((x, y) => (eventos[x].fecha || "").localeCompare(eventos[y].fecha || ""))
     .map(id => ({ nombre: eventos[id].nombre, monto: Math.round(evAcum[id]) }));
-  p.eventosNota = "Con el trabajo de muchos voluntarios, las peñas dejan una ganancia importante para el club.";
+  p.eventosNota = "Con el trabajo de muchos voluntarios, las peñas y eventos dejan una ganancia importante para el club.";
 
   // ── Plantel ──
   const sueldos = movs.filter(m => m.categoria === "Jugadores y Cuerpo Técnico").reduce((s, m) => s + m.egreso, 0);
@@ -2287,7 +2289,7 @@ function handleAction(data) {
       return { ok: true, count, movimientos: movimientosCreados };
     }
 
-    // ─── EVENTOS (Peñas y similares) ─────────────────────────
+    // ─── EVENTOS (peñas, torneos y similares) ─────────────────────────
 
     case "listEventos": {
       const sh  = getOrCreateSheet(EVE_SHEET, EVE_COLS);
@@ -2876,6 +2878,33 @@ function clasificarRubro37(concepto, tipo) {
   if (c.indexOf("alquiler") >= 0) return { cod: "45" };
   if (c.indexOf("comida") >= 0 || c.indexOf("almuerzo") >= 0) return { cod: "47" };
   return { cod: "48", motivo: "sin match de palabra clave (incluye 'asado') -> Otros, revisar" };
+}
+
+/**
+ * Corrección única (2026-11-30): los rubros 54–62 pasaron de "PEÑA-…" / "Peñas y Eventos"
+ * a "EVENTO - …" / "Eventos". Cada movimiento guarda una copia del nombre y la categoría,
+ * así que los viejos hay que reescribirlos. Correr una vez desde el editor de Apps Script:
+ * migrarRubrosEventos(true) muestra qué cambiaría sin escribir; migrarRubrosEventos() lo aplica.
+ * Sólo toca Rubro y Categoria de filas con CodRubro 54–64. Es idempotente.
+ */
+function migrarRubrosEventos(soloSimular) {
+  const sh  = getOrCreateSheet(MOV_SHEET, MOV_COLS);
+  const all = sh.getDataRange().getValues();
+  const iCod = MOV_COLS.indexOf("CodRubro"), iRub = MOV_COLS.indexOf("Rubro"), iCat = MOV_COLS.indexOf("Categoria");
+  let filas = 0;
+  for (let i = 1; i < all.length; i++) {
+    const cod = String(all[i][iCod] || "");
+    if (PUB_RUBROS_PENA.indexOf(cod) < 0) continue;
+    const info = RUBROS_MAP[cod];
+    if (String(all[i][iRub]) === info.nombre && String(all[i][iCat]) === info.cat) continue;
+    filas++;
+    if (!soloSimular) {
+      sh.getRange(i + 1, iRub + 1).setValue(info.nombre);
+      sh.getRange(i + 1, iCat + 1).setValue(info.cat);
+    }
+  }
+  Logger.log((soloSimular ? "A corregir: " : "Corregidas: ") + filas + " filas");
+  return filas;
 }
 
 /**

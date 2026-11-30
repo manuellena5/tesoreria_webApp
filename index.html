@@ -1005,7 +1005,7 @@ const RUBROS = [
   {cod:"3",   nombre:"VENTA NÚMERO EN CANCHA | CANCHA",     cat:"Ingresos de cancha"},
   {cod:"4",   nombre:"TRIBUNA | CANCHA",                    cat:"Ingresos de cancha"},
   {cod:"14a", nombre:"GOPASS (ingreso filmación)",          cat:"Ingresos de cancha"},
-  {cod:"7",   nombre:"PEÑAS - INGRESOS VARIOS",             cat:"Ingresos varios"},
+  {cod:"7",   nombre:"PEÑAS - INGRESOS VARIOS",             cat:"Ingresos varios", legacy:true},
   {cod:"8",   nombre:"COMISIONES VENTA RIFAS ETC.",         cat:"Ingresos varios"},
   {cod:"5",   nombre:"PUBLICIDAD - Lonas y otros",          cat:"Publicidad, Aportes y Sponsors"},
   {cod:"24",  nombre:"PUBLICIDAD - PAGOS VARIOS",           cat:"Publicidad, Aportes y Sponsors"},
@@ -1053,15 +1053,17 @@ const RUBROS = [
   {cod:"39",  nombre:"SALDO NOCTURNO",                      cat:"Otros | Internos"},
   {cod:"49",  nombre:"TRANSFERENCIA ENTRE CUENTAS",         cat:"Internos"},
   {cod:"50",  nombre:"SALDO INICIAL / APERTURA",            cat:"Internos"},
-  {cod:"54",  nombre:"PEÑA-BUFFET",                          cat:"Peñas y Eventos"},
-  {cod:"55",  nombre:"PEÑA-GASTOS BUFFET",                   cat:"Peñas y Eventos"},
-  {cod:"56",  nombre:"PEÑA-INGRESO TARJETAS",                cat:"Peñas y Eventos"},
-  {cod:"57",  nombre:"PEÑA-GASTOS COMIDA",                   cat:"Peñas y Eventos"},
-  {cod:"58",  nombre:"PEÑA-SHOW",                            cat:"Peñas y Eventos"},
-  {cod:"59",  nombre:"PEÑA-COLABORACIONES",                  cat:"Peñas y Eventos"},
-  {cod:"60",  nombre:"PEÑA-RETIROS",                         cat:"Peñas y Eventos"},
-  {cod:"61",  nombre:"PEÑA-OTROS GASTOS",                    cat:"Peñas y Eventos"},
-  {cod:"62",  nombre:"PEÑA-OTROS INGRESOS",                  cat:"Peñas y Eventos"},
+  {cod:"54",  nombre:"EVENTO - BUFFET",                       cat:"Eventos"},
+  {cod:"55",  nombre:"EVENTO - GASTOS BUFFET",                cat:"Eventos"},
+  {cod:"56",  nombre:"EVENTO - INGRESO TARJETAS",             cat:"Eventos"},
+  {cod:"57",  nombre:"EVENTO - GASTOS COMIDA",                cat:"Eventos"},
+  {cod:"58",  nombre:"EVENTO - SHOW",                         cat:"Eventos"},
+  {cod:"59",  nombre:"EVENTO - COLABORACIONES",               cat:"Eventos"},
+  {cod:"60",  nombre:"EVENTO - RETIROS",                      cat:"Eventos"},
+  {cod:"61",  nombre:"EVENTO - OTROS GASTOS",                 cat:"Eventos"},
+  {cod:"62",  nombre:"EVENTO - OTROS INGRESOS",               cat:"Eventos"},
+  {cod:"63",  nombre:"EVENTO - INSCRIPCIONES",                cat:"Eventos"},
+  {cod:"64",  nombre:"EVENTO - PREMIOS",                      cat:"Eventos"},
 ];
 
 // Rubro al que se imputa el sueldo cuando la ficha del jugador no dice otra cosa, y fallback
@@ -9021,7 +9023,7 @@ function exportJugadoresResExcel() {
   toast("Excel exportado ✓", "ok");
 }
 
-// ── Eventos — resumen de Peñas por evento ───────────────────────
+// ── Eventos — resumen por evento (peñas, torneos, etc.) ───────────────────────
 function setEventoResAnio(v) {
   eventoResAnio = v;
   eventoResMes = "";
@@ -9047,7 +9049,7 @@ function toggleEventoResDetalle(key) {
   renderResumen();
 }
 
-// Devuelve la categoría de un codRubro para la sección Eventos, o null si no aplica (no es rubro de Peña)
+// Devuelve la categoría de un codRubro para la sección Eventos, o null si no aplica (no es rubro de Eventos)
 function eventoResCategoria(codRubro) {
   if (codRubro === "54") return "buffet";
   if (codRubro === "55") return "gastosBuffet";
@@ -9058,6 +9060,8 @@ function eventoResCategoria(codRubro) {
   if (codRubro === "60") return "retiros";
   if (codRubro === "61") return "otrosGastos";
   if (codRubro === "62") return "otrosIngresos";
+  if (codRubro === "63") return "inscripciones";
+  if (codRubro === "64") return "premios";
   return null;
 }
 
@@ -9078,7 +9082,7 @@ function calcEventosResumen(anio, mes) {
       map[eventoId] = {
         eventoId, nombre: ev ? ev.nombre : "(evento eliminado)", fecha: ev ? ev.fecha : "",
         buffet:0, gastosBuffet:0, tarjetas:0, gastosComida:0, show:0, colaboraciones:0,
-        retiros:0, otrosGastos:0, otrosIngresos:0, movimientos:[]
+        retiros:0, otrosGastos:0, otrosIngresos:0, inscripciones:0, premios:0, movimientos:[]
       };
     }
     return map[eventoId];
@@ -9095,7 +9099,7 @@ function calcEventosResumen(anio, mes) {
   return Object.values(map).map(r => {
     const totalNetoBuffet = r.buffet + r.gastosBuffet;
     const totalNetoComida = r.tarjetas + r.gastosComida;
-    const totalNetoPena = totalNetoBuffet + r.otrosIngresos + r.retiros + totalNetoComida + r.show + r.colaboraciones + r.otrosGastos;
+    const totalNetoPena = totalNetoBuffet + r.otrosIngresos + r.retiros + totalNetoComida + r.show + r.colaboraciones + r.otrosGastos + r.inscripciones + r.premios;
     return { ...r, totalNetoBuffet, totalNetoComida, totalNetoPena };
   });
 }
@@ -9139,7 +9143,7 @@ function renderEventosResumen() {
   const totalesLine = `${rows.length} evento${rows.length!==1?"s":""}${periodoTxt} · Total neto: ${totalNeto<0?"-":"+"}${fmt(Math.abs(totalNeto))}`;
 
   const body = !rows.length
-    ? `<p class="note" style="text-align:center;padding:16px 0">Sin movimientos de Peñas y Eventos con evento asignado</p>`
+    ? `<p class="note" style="text-align:center;padding:16px 0">Sin movimientos de Eventos con evento asignado</p>`
     : eventoResVista === "cards" ? renderEventosResCards(rows) : renderEventosResTabla(rows);
 
   return `
@@ -9160,7 +9164,7 @@ function renderEventosResumen() {
 function renderEventosResTabla(rows) {
   let totBuffet=0, totGastosBuffet=0, totNetoBuffet=0, totOtrosIng=0, totRetiros=0,
       totTarjetas=0, totGastosComida=0, totNetoComida=0, totShow=0, totColab=0,
-      totOtrosGastos=0, totNetoPena=0;
+      totOtrosGastos=0, totInscripciones=0, totPremios=0, totNetoPena=0;
   function cell(v) {
     if (!v) return `<td style="text-align:right;color:var(--text3)">—</td>`;
     return `<td style="text-align:right;font-family:var(--mono)" class="${v<0?'egr':'ing'}">${v<0?"-":"+"}${fmt(Math.abs(v))}</td>`;
@@ -9175,6 +9179,7 @@ function renderEventosResTabla(rows) {
     totGastosBuffet += r.gastosBuffet;
     totNetoBuffet   += r.totalNetoBuffet;
     totOtrosIng     += r.otrosIngresos;
+    totInscripciones += r.inscripciones;
     totRetiros      += r.retiros;
     totTarjetas     += r.tarjetas;
     totGastosComida += r.gastosComida;
@@ -9182,6 +9187,7 @@ function renderEventosResTabla(rows) {
     totShow         += r.show;
     totColab        += r.colaboraciones;
     totOtrosGastos  += r.otrosGastos;
+    totPremios      += r.premios;
     totNetoPena     += r.totalNetoPena;
     const isExp = eventoResExpandido.has(r.eventoId);
     const detalle = isExp ? renderEventoResDetalle(r) : "";
@@ -9193,6 +9199,7 @@ function renderEventosResTabla(rows) {
       ${cell(r.gastosBuffet)}
       ${cellBold(r.totalNetoBuffet)}
       ${cell(r.otrosIngresos)}
+      ${cell(r.inscripciones)}
       ${cell(r.retiros)}
       ${cell(r.tarjetas)}
       ${cell(r.gastosComida)}
@@ -9200,9 +9207,10 @@ function renderEventosResTabla(rows) {
       ${cell(r.show)}
       ${cell(r.colaboraciones)}
       ${cell(r.otrosGastos)}
+      ${cell(r.premios)}
       ${cellBold(r.totalNetoPena)}
     </tr>${isExp ? `
-    <tr><td colspan="13" style="padding:0;border-bottom:none">${detalle}</td></tr>` : ""}`;
+    <tr><td colspan="15" style="padding:0;border-bottom:none">${detalle}</td></tr>` : ""}`;
   }).join("");
 
   const totRow = `<tr class="reint-tot-row">
@@ -9211,6 +9219,7 @@ function renderEventosResTabla(rows) {
     ${cell(totGastosBuffet)}
     ${cellBold(totNetoBuffet)}
     ${cell(totOtrosIng)}
+    ${cell(totInscripciones)}
     ${cell(totRetiros)}
     ${cell(totTarjetas)}
     ${cell(totGastosComida)}
@@ -9218,6 +9227,7 @@ function renderEventosResTabla(rows) {
     ${cell(totShow)}
     ${cell(totColab)}
     ${cell(totOtrosGastos)}
+    ${cell(totPremios)}
     ${cellBold(totNetoPena)}
   </tr>`;
 
@@ -9230,6 +9240,7 @@ function renderEventosResTabla(rows) {
           <th style="text-align:right">Gastos Buffet</th>
           <th style="text-align:right">Total Neto Buffet</th>
           <th style="text-align:right">Otros ingresos</th>
+          <th style="text-align:right">Inscripciones</th>
           <th style="text-align:right">Retiros</th>
           <th style="text-align:right">Total Ingreso Tarjetas</th>
           <th style="text-align:right">Gastos Comida</th>
@@ -9237,7 +9248,8 @@ function renderEventosResTabla(rows) {
           <th style="text-align:right">Show</th>
           <th style="text-align:right">Colaboraciones</th>
           <th style="text-align:right">Otros Gastos</th>
-          <th style="text-align:right">Total Neto Peña</th>
+          <th style="text-align:right">Premios</th>
+          <th style="text-align:right">Total Neto</th>
         </tr></thead>
         <tbody>${bodyRows}${totRow}</tbody>
       </table>
@@ -9249,9 +9261,9 @@ function renderEventoResCard(r) {
   const fd = r.fecha ? r.fecha.slice(8)+"/"+r.fecha.slice(5,7)+"/"+r.fecha.slice(0,4) : "";
   const cols = [
     ["BUFFET", r.buffet], ["GASTOS BUFFET", r.gastosBuffet], ["TOTAL NETO BUFFET", r.totalNetoBuffet],
-    ["OTROS INGRESOS", r.otrosIngresos], ["RETIROS", r.retiros],
+    ["OTROS INGRESOS", r.otrosIngresos], ["INSCRIPCIONES", r.inscripciones], ["RETIROS", r.retiros],
     ["TOTAL INGRESO TARJETAS", r.tarjetas], ["GASTOS COMIDA", r.gastosComida], ["TOTAL NETO COMIDA", r.totalNetoComida],
-    ["SHOW", r.show], ["COLABORACIONES", r.colaboraciones], ["OTROS GASTOS", r.otrosGastos]
+    ["SHOW", r.show], ["COLABORACIONES", r.colaboraciones], ["OTROS GASTOS", r.otrosGastos], ["PREMIOS", r.premios]
   ].filter(([,v]) => v !== 0);
 
   const colsHtml = cols.map(([label, v]) => `
@@ -9275,7 +9287,7 @@ function renderEventosResCards(rows) {
   return rows.map(renderEventoResCard).join("");
 }
 
-const EVENTO_RES_CAT_LABEL = { buffet:"Buffet", gastosBuffet:"Gastos Buffet", tarjetas:"Ingreso Tarjetas", gastosComida:"Gastos Comida", show:"Show", colaboraciones:"Colaboraciones", retiros:"Retiros", otrosGastos:"Otros Gastos", otrosIngresos:"Otros Ingresos" };
+const EVENTO_RES_CAT_LABEL = { buffet:"Buffet", gastosBuffet:"Gastos Buffet", tarjetas:"Ingreso Tarjetas", gastosComida:"Gastos Comida", show:"Show", colaboraciones:"Colaboraciones", retiros:"Retiros", otrosGastos:"Otros Gastos", otrosIngresos:"Otros Ingresos", inscripciones:"Inscripciones", premios:"Premios" };
 
 function renderEventoResDetalle(r) {
   const sorted = [...r.movimientos].sort((a,b) => a.fecha.localeCompare(b.fecha));
@@ -9631,7 +9643,7 @@ async function deletePartido(id) {
   } catch(e) { handleDeleteError(btnId, e); }
 }
 
-// ── Eventos (Peñas y similares) ───────────────────────────────
+// ── Eventos (peñas, torneos y similares) ───────────────────────────────
 function renderEventos() {
   const sorted = [...eventos].sort((a,b) => b.fecha.localeCompare(a.fecha));
   const list = sorted.map(ev => {
@@ -9661,7 +9673,7 @@ function openEventoModal(eventoId) {
         <div class="fgrid">
           <div class="field">
             <label>Nombre</label>
-            <input class="inp" id="eve-nombre" type="text" placeholder="Peña de Aniversario…" value="${esc(ev?ev.nombre:"")}">
+            <input class="inp" id="eve-nombre" type="text" placeholder="Peña de Aniversario, Torneo Nocturno…" value="${esc(ev?ev.nombre:"")}">
           </div>
           <div class="field">
             <label>Fecha</label>

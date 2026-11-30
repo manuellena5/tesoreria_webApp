@@ -128,6 +128,7 @@ module.exports = { SHEETS, Sheet, reset, hoja, filas, movRow, check, igual, secc
                    // Los datos del sitio público no pasan por handleAction (se sirven por doGet):
                    // se expone la función directamente, salteando el caché, que acá sólo estorbaría.
                    datosPublicos: () => construirDatosPublicos_(),
+                   migrarRubrosEventos: (simular) => migrarRubrosEventos(simular),
                    // Se corre a mano desde el editor de Apps Script, no por handleAction.
                    autorizarDrive: () => autorizarDrive() };
 

@@ -48,7 +48,7 @@ Convenciones transversales:
 | **Adherentes** | ID, Nombre, Activo, CuotaMensual, CuotasAnuales |
 | **Pagos_Adh** | ID, AdherenteID, AdherenteNombre, Mes, Estado (PAGADO/PENDIENTE), MovimientoID, timestamp |
 | **Partidos** | ID, Fecha, Rival, NumeroFecha, Condicion (LOCAL/VISITANTE), Activo, Torneo, EntradasDamas, EntradasCaballeros |
-| **Eventos** | ID, Nombre, Fecha, Activo |
+| **Eventos** | ID, Nombre, Fecha, Activo, EventoPadreID (vacío en un evento común; en una fecha de un torneo, el ID del evento padre — un solo nivel) |
 | **Config Jugadores** | IdJugador, Nombre, MontoTitular, MontoSuplenteConMin, MontoSuplente, Frecuencia (partido/quincenal/mensual), Alias, Activo, Premios (JSON), Celular, CodRubroSueldo, Apodo, DiaPago |
 | **Pagos Jugadores** | ID, JugadorId, JugadorNombre, PartidosIncluidos (JSON), MontoBase, Ajuste, MotivoAjuste, MontoFinal, Estado, FechaPago, MedioPago, Etiqueta, MovimientoID, Mes, Tipo, PartidoID, CodRubroContra, MovimientoOrigenID, Fecha |
 | **Roster Partidos** | IdPartido, JugadorId, JugadorNombre, Rol (titular/suplenteConMin/suplente/noJugo) |
@@ -75,6 +75,8 @@ Otros / Internos · Internos.
   insensible a tildes y manejable con teclado, concepto, monto, cuenta, método de pago (se
   sugiere según la cuenta: EFECTIVO → EFECTIVO, el resto → TRANSFERENCIA), jugador/CT o grupo,
   partido, evento, adherente, observación, nro. de comprobante, adjuntos.
+  En el selector de evento, un evento con fechas va agrupado: primero "Nocturno (general)" (lo
+  que es de todo el torneo) y después "Nocturno · Fecha 1", "Nocturno · Fecha 2"…
 - Rubro 49 fuerza tipo Interno; Interno pide cuenta destino distinta de la de origen.
 - **Ajuste:** se ingresa el saldo real de la cuenta y la app registra la diferencia contra el
   saldo calculado.
@@ -96,6 +98,7 @@ Otros / Internos · Internos.
 - Navegación por mes; KPIs de ingresos, egresos, saldo del mes y saldo acumulado del año (con
   filtro de cuenta, los internos cuentan como ingreso/egreso de esa cuenta).
 - Filtros: tipo, rubro, categoría, cuenta, adherente, jugador/CT, partido, evento, texto;
+  elegir un evento con fechas ("Nocturno (todas las fechas)") incluye los movimientos de sus fechas;
   filtros por columna estilo Excel en la vista tabla. Todo insensible a tildes/mayúsculas.
 - Vista tabla (columnas configurables, con "Neto extracto") o tarjetas; orden por fecha
   (desempata por orden de carga) o monto.
@@ -145,6 +148,12 @@ Otros / Internos · Internos.
   `EVENTO - …`: buffet, gastos buffet, ingreso tarjetas, gastos comida, show, colaboraciones,
   retiros, otros gastos, otros ingresos, inscripciones (63) y premios (64). Todos suman al
   Total Neto del evento.
+  Una fila por evento raíz: un evento con fechas (p. ej. el Torneo Nocturno) suma sus movimientos
+  directos (inscripciones, premios) más los de todas sus fechas, con las mismas columnas, y dice
+  "N fechas". Al desplegarlo muestra una subfila por fecha y una "General" si tiene movimientos
+  directos; cada subfila se despliega a sus movimientos. Año y mes filtran movimientos: si el mes
+  incluye 2 fechas, el padre muestra esas 2. La línea de arriba cuenta eventos raíz y no duplica
+  montos. Un evento sin fechas se ve igual que antes. En tabla y en cards.
 
 ### 3.4 Entidades (sub-pestañas)
 - **Jugadores:** alta, renombrar (cascada por ID), baja lógica.
@@ -154,7 +163,11 @@ Otros / Internos · Internos.
   asociación rápida de movimientos a un partido.
 - **Cobros** (Config Jugadores): montos por rol, frecuencia, alias, celular, apodo, día de pago,
   rubro de sueldo, premios.
-- **Eventos:** peñas, torneos y otros eventos.
+- **Eventos:** peñas, torneos y otros eventos. Un evento puede tener **fechas** (eventos hijos):
+  en el modal, "Pertenece a…" ofrece sólo eventos que no son fecha de otro (y nunca a sí mismo);
+  un evento que ya tiene fechas no puede pasar a ser fecha. En la lista las fechas van indentadas
+  debajo del padre, de la primera a la última. No se puede eliminar un evento con fechas: primero
+  se eliminan las fechas.
 - **Granos:** reserva de granos del campo — stock por grano, cosechas, pedidos de liquidación,
   cobros (venta con su movimiento de ingreso y precio por tonelada), ajustes (comisión),
   historial. Secciones plegables.
@@ -252,6 +265,10 @@ Otros / Internos · Internos.
 - Editar un movimiento conserva su `timestamp` de alta (orden de carga).
 - Columnas que escribe una sola acción (Adjuntos, ImpDC) no se pisan desde una edición que no
   las conoce.
+- Eventos con fechas: `saveEvento` rechaza un `EventoPadreID` inexistente o dado de baja, que sea
+  fecha de otro, el propio evento, o colgar un evento que ya tiene fechas (un solo nivel);
+  `deleteEvento` rechaza un evento con fechas activas. `checkIntegridad` reporta fechas con padre
+  inexistente o que es fecha de otro (error) y con padre dado de baja (aviso).
 
 ---
 
@@ -262,6 +279,8 @@ Otros / Internos · Internos.
 - **Comprobante imprimible** de un movimiento (escudo, tres firmas), editable antes de exportar.
 - **WhatsApp:** normaliza el celular a formato wa.me (54 9 …).
 - **Sitio público:** `doGet ?action=publico` devuelve sólo agregados, con caché de 1 hora.
+  Los eventos se agrupan por evento padre: el Nocturno sale como un solo evento con el neto de
+  todas sus fechas y sus movimientos directos.
 - **Backup diario** de la planilla a Drive (trigger), sin duplicar el del día.
 - **Excel:** exportar movimientos (mes, filtrado, todo) e importar.
 - **Offline / PWA:** arranque desde la copia local, cola de movimientos pendientes que se
@@ -295,6 +314,7 @@ cargan el `<script>` de index.html en Node.
 | adherentes.js | Cuota neta de adherentes: devoluciones de rubro 6 restan, otros rubros no |
 | pendientes.js | Cola offline: borrar altas y ediciones pendientes, que la cola no se trabe |
 | eventos.js | Rubros de eventos 54–64: catálogos front/back iguales y `migrarRubrosEventos` |
+| eventos_fechas.js | Fechas dentro de un evento: columna nueva en hojas viejas, un solo nivel, no borrar con fechas, `checkIntegridad`, sitio público, Resumen › Eventos sin doble conteo y por mes, filtro y selectores, eventos viejos sin cambios |
 
 ---
 
@@ -314,6 +334,7 @@ a partir del historial de git.
 
 | Fecha | Cambio |
 |---|---|
+| 2026-12-13 | Fechas dentro de un evento: columna `Eventos.EventoPadreID` (un solo nivel). "Pertenece a…" en el modal, fechas indentadas en Entidades, selector de evento agrupado ("Nocturno (general)" / "Nocturno · Fecha 3"), el filtro por un padre incluye sus fechas, Resumen › Eventos con una fila por evento raíz que se despliega por fecha, y el sitio público agrupa por padre. No se puede borrar un evento con fechas. Movimientos no cambia. |
 | 2026-11-30 | Rubros de eventos: 54–62 pasan de `PEÑA-…` / "Peñas y Eventos" a `EVENTO - …` / "Eventos"; nuevos 63 EVENTO - INSCRIPCIONES y 64 EVENTO - PREMIOS (columnas nuevas en Resumen › Eventos y en el neto del sitio público). `migrarRubrosEventos()` reescribe el nombre y la categoría en los movimientos viejos. El rubro 7 (PEÑAS - INGRESOS VARIOS) queda deshabilitado (`legacy`): no se ofrece al cargar. |
 | 2026-11-18 | Adherentes: los egresos de rubro 6 con adherente elegido (devoluciones) restan de su cuota; la planilla muestra ingreso − egreso. |
 | 2026-11-04 | Cola offline: borrar una edición pendiente la borra también en el servidor (antes reaparecía al refrescar); un error del servidor con "failed" en el texto ya no traba la cola; se reintenta al volver a la app y tras cada guardado. |

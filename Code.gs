@@ -35,7 +35,11 @@ const PAR_SHEET = "Partidos";
 // partidoEntradasTotal en index.html, que devuelve null cuando no hay dato cargado).
 const PAR_COLS  = ["ID","Fecha","Rival","NumeroFecha","Condicion","Activo","Torneo","EntradasDamas","EntradasCaballeros"];
 const EVE_SHEET = "Eventos";
-const EVE_COLS  = ["ID","Nombre","Fecha","Activo"];
+// EventoPadreID: vacío en un evento común. En una fecha de un torneo (p. ej. el Nocturno) apunta al
+// evento padre. Un solo nivel: un hijo no tiene hijos y un evento con hijos no puede colgar de otro
+// (ver validarPadreEvento_). Vacía en las hojas viejas: todo consumidor tolera "".
+const EVE_COLS  = ["ID","Nombre","Fecha","Activo","EventoPadreID"];
+const EVE_IX    = { ID: 1, NOMBRE: 2, FECHA: 3, ACTIVO: 4, PADRE: 5 };
 
 // ── Pagos a Jugadores (módulo aparte, no integrado a Movimientos todavía) ──
 const CFGJ_SHEET = "Config Jugadores";
@@ -427,7 +431,8 @@ function construirDatosPublicos_() {
     };
   });
   pubLeer_(EVE_SHEET, EVE_COLS).forEach(r => {
-    if (r[0] && String(r[3]) !== "false") eventos[String(r[0])] = { nombre: String(r[1] || ""), fecha: formatFecha(r[2]) };
+    if (r[0] && String(r[3]) !== "false") eventos[String(r[0])] = { nombre: String(r[1] || ""), fecha: formatFecha(r[2]),
+                                                                     padreId: String(r[EVE_IX.PADRE - 1] || "").trim() };
   });
 
   // Un período por semestre con movimientos. Se arma sobre la marcha en vez de configurarse: al
@@ -525,11 +530,15 @@ function pubArmarPeriodo_(sem, partidos, eventos) {
   }
 
   // ── Eventos (peñas, torneos) ──
+  // Las fechas de un torneo (EventoPadreID) suman al evento padre: el Nocturno sale como uno solo.
+  // Si el padre está dado de baja, la fecha sale suelta con su propio nombre.
   const evAcum = {};
   movs.forEach(m => {
     if (!m.eventoId || !eventos[m.eventoId]) return;
     if (PUB_RUBROS_PENA.indexOf(m.codRubro) < 0) return;
-    evAcum[m.eventoId] = (evAcum[m.eventoId] || 0) + m.ingreso - m.egreso;
+    const pid = eventos[m.eventoId].padreId;
+    const raiz = pid && eventos[pid] ? pid : m.eventoId;
+    evAcum[raiz] = (evAcum[raiz] || 0) + m.ingreso - m.egreso;
   });
   p.eventos = Object.keys(evAcum)
     .sort((x, y) => (eventos[x].fecha || "").localeCompare(eventos[y].fecha || ""))
@@ -1116,6 +1125,32 @@ function handleAction(data) {
         const pidMov = String(r[20] || "").trim();
         if (pidMov && !PAR.existe[pidMov]) {
           add("error", "Resumen por partido", "Está asignado a un partido que se borró.", et);
+        }
+      }
+
+      // ── Eventos: EventoPadreID (fechas de un torneo) ──
+      // Un solo nivel: el padre tiene que existir y no puede ser él mismo una fecha de otro.
+      const EVEX = indexar(EVE_SHEET, EVE_COLS, EVE_IX.ACTIVO, EVE_IX.NOMBRE, "IDs duplicados");
+      const padreDe = {};
+      for (let i = 1; i < EVEX.rows.length; i++) {
+        const id = String(EVEX.rows[i][0] || "").trim();
+        if (id) padreDe[id] = String(EVEX.rows[i][EVE_IX.PADRE - 1] || "").trim();
+      }
+      for (let i = 1; i < EVEX.rows.length; i++) {
+        const r  = EVEX.rows[i];
+        const id = String(r[0] || "").trim();
+        if (!id || String(r[EVE_IX.ACTIVO - 1]) === "false") continue;
+        const pid = padreDe[id];
+        if (!pid) continue;
+        const en = "\"" + String(r[EVE_IX.NOMBRE - 1] || "") + "\"";
+        if (!EVEX.existe[pid]) {
+          add("error", "Eventos", "La fecha " + en + " pertenece a un evento que no existe: en Resumen › Eventos sale suelta.");
+        } else if (padreDe[pid]) {
+          add("error", "Eventos", "La fecha " + en + " pertenece a \"" + EVEX.nombre[pid] +
+              "\", que a su vez es fecha de otro evento. Sólo se admite un nivel: corregí a qué evento pertenece.");
+        } else if (!EVEX.activo[pid]) {
+          add("aviso", "Eventos", "La fecha " + en + " pertenece a \"" + EVEX.nombre[pid] +
+              "\", que está dado de baja: en Resumen › Eventos sale suelta.");
         }
       }
 
@@ -2302,7 +2337,8 @@ function handleAction(data) {
           id:     String(r[0]),
           nombre: String(r[1]||""),
           fecha:  formatFecha(r[2]),
-          activo: String(r[3]) !== "false"
+          activo: String(r[3]) !== "false",
+          eventoPadreId: String(r[EVE_IX.PADRE - 1] || "").trim()
         }))
         .sort((a,b) => b.fecha.localeCompare(a.fecha));
       return { ok: true, eventos };
@@ -2312,24 +2348,33 @@ function handleAction(data) {
       const sh  = getOrCreateSheet(EVE_SHEET, EVE_COLS);
       const ev  = data.evento;
       const all = sh.getDataRange().getValues();
+      const padreId = String(ev.eventoPadreId || "").trim();
+      const errPadre = validarPadreEvento_(all, ev.id ? String(ev.id) : "", padreId);
+      if (errPadre) return { ok: false, error: errPadre };
       if (ev.id) {
         for (let i = 1; i < all.length; i++) {
           if (String(all[i][0]) === String(ev.id)) {
             sh.getRange(i + 1, 1, 1, EVE_COLS.length).setValues([[
-              ev.id, ev.nombre||"", ev.fecha||"", "true"
+              ev.id, ev.nombre||"", ev.fecha||"", "true", padreId
             ]]);
             return { ok: true, id: ev.id };
           }
         }
       }
       const id = uid_gs();
-      sh.appendRow([id, ev.nombre||"", ev.fecha||"", "true"]);
+      sh.appendRow([id, ev.nombre||"", ev.fecha||"", "true", padreId]);
       return { ok: true, id };
     }
 
     case "deleteEvento": {
       const sh  = getOrCreateSheet(EVE_SHEET, EVE_COLS);
       const all = sh.getDataRange().getValues();
+      const hijos = all.slice(1).filter(r => r[0] && String(r[3]) !== "false" &&
+                                             String(r[EVE_IX.PADRE - 1] || "").trim() === String(data.id));
+      if (hijos.length) {
+        return { ok: false, error: "No se puede eliminar: tiene " + hijos.length +
+                 (hijos.length === 1 ? " fecha cargada" : " fechas cargadas") + ". Eliminá primero las fechas." };
+      }
       for (let i = 1; i < all.length; i++) {
         if (String(all[i][0]) === String(data.id)) {
           sh.getRange(i + 1, 4).setValue("false");
@@ -2541,6 +2586,31 @@ function autoFillIds(sh, hasData, fixRow) {
       sh.getRange(i + 1, 1).setValue(newId);
     }
   }
+}
+
+/**
+ * Valida el EventoPadreID de un evento que se guarda (evento padre / fechas de un torneo).
+ * all: getValues() de la hoja Eventos, con header. id: el del evento ("" si es nuevo).
+ * Devuelve "" si está bien o el mensaje para el usuario. Un solo nivel:
+ *  - el padre tiene que existir, estar activo y no ser él mismo una fecha de otro;
+ *  - un evento que ya tiene fechas activas no puede pasar a ser fecha de otro.
+ */
+function validarPadreEvento_(all, id, padreId) {
+  if (!padreId) return "";
+  if (id && padreId === id) return "Un evento no puede pertenecer a sí mismo.";
+  let padre = null;
+  for (let i = 1; i < all.length; i++) {
+    if (String(all[i][0]) === padreId && String(all[i][3]) !== "false") { padre = all[i]; break; }
+  }
+  if (!padre) return "El evento al que pertenece no existe o fue eliminado.";
+  if (String(padre[EVE_IX.PADRE - 1] || "").trim()) {
+    return "\"" + String(padre[1] || "") + "\" ya es una fecha de otro evento: elegí el evento principal.";
+  }
+  if (id) {
+    const tieneHijos = all.slice(1).some(r => String(r[3]) !== "false" && String(r[EVE_IX.PADRE - 1] || "").trim() === id);
+    if (tieneHijos) return "Este evento tiene fechas propias: no puede pertenecer a otro evento.";
+  }
+  return "";
 }
 
 /** true si ya existe una fila con ese ID en la hoja de Movimientos. */

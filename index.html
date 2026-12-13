@@ -2582,14 +2582,7 @@ function renderNuevo() {
         <label>Evento (opcional)</label>
         <select class="inp" id="f-evento" onchange="F.eventoId=this.value">
           <option value="">— Sin evento —</option>
-          ${[...eventos]
-            .filter(ev => ev.activo)
-            .sort((a,b) => b.fecha.localeCompare(a.fecha))
-            .map(ev => {
-              const fd = ev.fecha ? ev.fecha.slice(8)+"/"+ev.fecha.slice(5,7)+"/"+ev.fecha.slice(0,4) : "";
-              const label = fd ? `${ev.nombre} · ${fd}` : ev.nombre;
-              return `<option value="${esc(ev.id)}" ${F.eventoId===ev.id?"selected":""}>${esc(label)}</option>`;
-            }).join("")}
+          ${eventoOptionsHtml(F.eventoId, "general")}
         </select>
       </div>
 
@@ -3490,11 +3483,7 @@ function renderMovimientos() {
       <select class="inp" id="fil-evento" style="flex:1" onchange="listFiltros.evento=this.value; renderMovList()">
         <option value="">— Todos los eventos —</option>
         <option value="__sin__" ${listFiltros.evento==="__sin__"?"selected":""}>Sin evento asignado</option>
-        ${[...eventos].sort((a,b)=>b.fecha.localeCompare(a.fecha)).map(ev => {
-          const fd = ev.fecha ? ev.fecha.slice(8)+"/"+ev.fecha.slice(5,7)+"/"+ev.fecha.slice(0,4) : "";
-          const label = fd ? `${ev.nombre} · ${fd}` : ev.nombre;
-          return `<option value="${esc(ev.id)}" ${listFiltros.evento===ev.id?"selected":""}>${esc(label)}</option>`;
-        }).join("")}
+        ${eventoOptionsHtml(listFiltros.evento, "todas las fechas")}
       </select>` : ""}
     </div>` : ""}
 
@@ -3543,7 +3532,7 @@ const MOVC_ICO = {
 
 /** Filtros activos de la hoja (tipo y texto quedan a la vista, no van como chip). */
 function movCardsChips() {
-  const evNombre = id => { const e = eventos.find(x => x.id === id); return e ? e.nombre : id; };
+  const evNombre = id => eventoLabel(id) || id;
   const out = [];
   if (listFiltros.cuenta)    out.push(["Cuenta", listFiltros.cuenta, "cuenta"]);
   if (listFiltros.rubro)     out.push(["Rubro", listFiltros.rubro, "rubro"]);
@@ -3655,10 +3644,7 @@ function movFiltrosSheetHtml(cats, rubrosUniq) {
         <select class="inp" id="fil-evento" aria-label="Evento" onchange="listFiltros.evento=this.value; renderMovList()">
           <option value="">Todos</option>
           <option value="__sin__" ${listFiltros.evento==="__sin__"?"selected":""}>Sin evento asignado</option>
-          ${[...eventos].sort((a,b)=>b.fecha.localeCompare(a.fecha)).map(ev => {
-            const fd = ev.fecha ? ev.fecha.slice(8)+"/"+ev.fecha.slice(5,7)+"/"+ev.fecha.slice(0,4) : "";
-            return `<option value="${esc(ev.id)}" ${listFiltros.evento===ev.id?"selected":""}>${esc(fd ? `${ev.nombre} · ${fd}` : ev.nombre)}</option>`;
-          }).join("")}
+          ${eventoOptionsHtml(listFiltros.evento, "todas las fechas")}
         </select>
       </div>` : "";
   return `
@@ -3994,7 +3980,7 @@ function getMovimientosFiltrados(exceptoCol, sinTexto) {
     .filter(m => {
       if (!listFiltros.evento) return true;
       if (listFiltros.evento === "__sin__") return !m.eventoId;
-      return m.eventoId === listFiltros.evento;
+      return eventoIdsFiltro(listFiltros.evento).has(m.eventoId); // un padre incluye sus fechas
     })
     .filter(m => {
       const q = normStr(listFiltros.search);
@@ -9023,6 +9009,58 @@ function exportJugadoresResExcel() {
   toast("Excel exportado ✓", "ok");
 }
 
+// ── Eventos padre / fechas (p. ej. el Torneo Nocturno, con varias fechas) ──────
+// Un evento puede tener "fechas": eventos hijos con eventoPadreId. Un solo nivel (lo valida el
+// backend). Un movimiento puede apuntar a una fecha o al padre directamente (lo que es de todo el
+// torneo: inscripciones, premios). Un evento sin fechas se ve y se comporta igual que siempre.
+
+/** "1 fecha" / "3 fechas". */
+function plural(n, singular, pluralTxt) {
+  return n + " " + (n === 1 ? singular : (pluralTxt || singular + "s"));
+}
+function fmtFechaEvento(f) { return f ? f.slice(8)+"/"+f.slice(5,7)+"/"+f.slice(0,4) : ""; }
+/** El padre de una fecha, o null si es un evento suelto (o si su padre ya no está). */
+function eventoPadre(ev) {
+  if (!ev || !ev.eventoPadreId) return null;
+  return eventos.find(x => x.id === ev.eventoPadreId && x.activo !== false) || null;
+}
+/** Fechas de un evento, de la primera a la última. */
+function eventoHijos(id) {
+  return eventos.filter(x => x.eventoPadreId === id && x.id !== id && x.activo !== false)
+    .sort((a,b) => (a.fecha||"").localeCompare(b.fecha||"") || (a.nombre||"").localeCompare(b.nombre||""));
+}
+/** Eventos que no cuelgan de otro, del más nuevo al más viejo. */
+function eventosRaiz() {
+  return eventos.filter(ev => ev.activo !== false && !eventoPadre(ev))
+    .sort((a,b) => (b.fecha||"").localeCompare(a.fecha||""));
+}
+/** "Nocturno · Fecha 3" para una fecha; el nombre a secas para un evento suelto o un padre. */
+function eventoLabel(id) {
+  const ev = eventos.find(x => x.id === id);
+  if (!ev) return "";
+  const p = eventoPadre(ev);
+  return p ? `${p.nombre} · ${ev.nombre}` : ev.nombre;
+}
+/** IDs que abarca el filtro por evento: el propio y, si es un padre, también sus fechas. */
+function eventoIdsFiltro(id) {
+  return new Set([id, ...eventoHijos(id).map(h => h.id)]);
+}
+/**
+ * <option>s de un selector de evento. Los eventos sueltos van como siempre ("Nombre · dd/mm/aaaa");
+ * los que tienen fechas van en un <optgroup>: primero el padre ("Nombre (general)" al cargar un
+ * movimiento, "Nombre (todas las fechas)" en el filtro) y después cada fecha ("Nocturno · Fecha 3").
+ */
+function eventoOptionsHtml(selId, sufijoPadre) {
+  const opt = (id, label) => `<option value="${esc(id)}" ${selId===id?"selected":""}>${esc(label)}</option>`;
+  return eventosRaiz().map(ev => {
+    const hijos = eventoHijos(ev.id);
+    const fd = fmtFechaEvento(ev.fecha);
+    if (!hijos.length) return opt(ev.id, fd ? `${ev.nombre} · ${fd}` : ev.nombre);
+    return `<optgroup label="${esc(ev.nombre)}">` + opt(ev.id, `${ev.nombre} (${sufijoPadre || "general"})`) +
+      hijos.map(h => opt(h.id, `${ev.nombre} · ${h.nombre}`)).join("") + `</optgroup>`;
+  }).join("");
+}
+
 // ── Eventos — resumen por evento (peñas, torneos, etc.) ───────────────────────
 function setEventoResAnio(v) {
   eventoResAnio = v;
@@ -9067,6 +9105,13 @@ function eventoResCategoria(codRubro) {
 
 // anio: string "YYYY" para filtrar, o "" para todos los años
 // mes: string "MM" para filtrar dentro del año seleccionado, o "" para todo el año
+//
+// Una fila por evento raíz. Un evento con fechas (eventoPadreId) suma sus movimientos directos más
+// los de todas sus fechas, y trae `subs`: una subfila por fecha con movimientos en el período, más
+// una "General" si tiene movimientos directos. Los filtros se aplican a los movimientos: si el mes
+// sólo incluye 2 fechas, el padre muestra esas 2. Las subfilas no se suman aparte: no hay doble conteo.
+const EVENTO_RES_COLS = ["buffet","gastosBuffet","tarjetas","gastosComida","show","colaboraciones",
+                         "retiros","otrosGastos","otrosIngresos","inscripciones","premios"];
 function calcEventosResumen(anio, mes) {
   const movs = movimientos.filter(m => {
     if (!m.eventoId) return false;
@@ -9075,32 +9120,57 @@ function calcEventosResumen(anio, mes) {
     return eventoResCategoria(m.codRubro) !== null;
   });
 
-  const map = {};
-  function ensure(eventoId) {
-    if (!map[eventoId]) {
-      const ev = eventos.find(x => x.id === eventoId);
-      map[eventoId] = {
-        eventoId, nombre: ev ? ev.nombre : "(evento eliminado)", fecha: ev ? ev.fecha : "",
-        buffet:0, gastosBuffet:0, tarjetas:0, gastosComida:0, show:0, colaboraciones:0,
-        retiros:0, otrosGastos:0, otrosIngresos:0, inscripciones:0, premios:0, movimientos:[]
-      };
-    }
-    return map[eventoId];
+  function nueva(key, eventoId, nombre, fecha) {
+    const r = { key, eventoId, nombre, fecha, movimientos: [] };
+    EVENTO_RES_COLS.forEach(c => { r[c] = 0; });
+    return r;
   }
-
-  for (const m of movs) {
-    const cat  = eventoResCategoria(m.codRubro);
-    const neto = m.ingreso - m.egreso;
-    const row  = ensure(m.eventoId);
-    row[cat] += neto;
-    row.movimientos.push({ ...m, montoAplicado: neto });
+  function sumar(r, cat, neto, m) {
+    r[cat] += neto;
+    r.movimientos.push({ ...m, montoAplicado: neto });
   }
-
-  return Object.values(map).map(r => {
+  function cerrar(r) {
     const totalNetoBuffet = r.buffet + r.gastosBuffet;
     const totalNetoComida = r.tarjetas + r.gastosComida;
     const totalNetoPena = totalNetoBuffet + r.otrosIngresos + r.retiros + totalNetoComida + r.show + r.colaboraciones + r.otrosGastos + r.inscripciones + r.premios;
     return { ...r, totalNetoBuffet, totalNetoComida, totalNetoPena };
+  }
+
+  const map = {};
+  for (const m of movs) {
+    const cat   = eventoResCategoria(m.codRubro);
+    const neto  = m.ingreso - m.egreso;
+    const ev    = eventos.find(x => x.id === m.eventoId);
+    const padre = eventoPadre(ev);
+    const raiz  = padre || ev;
+    const raizId = raiz ? raiz.id : m.eventoId;
+    if (!map[raizId]) {
+      map[raizId] = nueva(raizId, raizId, raiz ? raiz.nombre : "(evento eliminado)", raiz ? raiz.fecha : "");
+      map[raizId].esPadre = !!raiz && eventoHijos(raizId).length > 0;
+      map[raizId].subsMap = {};
+    }
+    const row = map[raizId];
+    sumar(row, cat, neto, m);
+    if (row.esPadre) {
+      const subId = padre ? ev.id : "";
+      if (!row.subsMap[subId]) {
+        row.subsMap[subId] = padre
+          ? nueva(raizId + "/" + ev.id, ev.id, ev.nombre, ev.fecha)
+          : Object.assign(nueva(raizId + "/general", raizId, "General", ""), { general: true });
+      }
+      sumar(row.subsMap[subId], cat, neto, m);
+    }
+  }
+
+  return Object.values(map).map(r => {
+    const { subsMap, ...base } = r;
+    const out = cerrar(base);
+    if (r.esPadre) {
+      out.subs = Object.values(subsMap).map(cerrar).sort((a,b) =>
+        (a.general ? 1 : 0) - (b.general ? 1 : 0) || (a.fecha||"").localeCompare(b.fecha||""));
+      out.cantFechas = out.subs.filter(s => !s.general).length;
+    }
+    return out;
   });
 }
 
@@ -9140,7 +9210,7 @@ function renderEventosResumen() {
 
   const totalNeto = rows.reduce((s,r) => s + r.totalNetoPena, 0);
   const periodoTxt = eventoResMes ? ` (${MESES_LABELS[Number(eventoResMes)-1]})` : "";
-  const totalesLine = `${rows.length} evento${rows.length!==1?"s":""}${periodoTxt} · Total neto: ${totalNeto<0?"-":"+"}${fmt(Math.abs(totalNeto))}`;
+  const totalesLine = `${plural(rows.length, "evento")}${periodoTxt} · Total neto: ${totalNeto<0?"-":"+"}${fmt(Math.abs(totalNeto))}`;
 
   const body = !rows.length
     ? `<p class="note" style="text-align:center;padding:16px 0">Sin movimientos de Eventos con evento asignado</p>`
@@ -9173,6 +9243,34 @@ function renderEventosResTabla(rows) {
     if (!v) return `<td style="text-align:right;font-family:var(--mono);font-weight:600;color:var(--text3)">—</td>`;
     return `<td style="text-align:right;font-family:var(--mono);font-weight:600" class="${v<0?'egr':'ing'}">${v<0?"-":"+"}${fmt(Math.abs(v))}</td>`;
   }
+  function celdas(r) {
+    return `
+      ${cell(r.buffet)}
+      ${cell(r.gastosBuffet)}
+      ${cellBold(r.totalNetoBuffet)}
+      ${cell(r.otrosIngresos)}
+      ${cell(r.inscripciones)}
+      ${cell(r.retiros)}
+      ${cell(r.tarjetas)}
+      ${cell(r.gastosComida)}
+      ${cellBold(r.totalNetoComida)}
+      ${cell(r.show)}
+      ${cell(r.colaboraciones)}
+      ${cell(r.otrosGastos)}
+      ${cell(r.premios)}
+      ${cellBold(r.totalNetoPena)}`;
+  }
+  // Subfila de un evento con fechas: una fecha o "General" (movimientos directos del padre).
+  function subFila(s) {
+    const isExp = eventoResExpandido.has(s.key);
+    const fd = fmtFechaEvento(s.fecha);
+    return `
+    <tr class="reint-row evres-sub" onclick="toggleEventoResDetalle('${esc(escJs(s.key))}')">
+      <td class="jugador-col" title="${esc(s.nombre)}" style="padding-left:24px;color:var(--text2)">↳ ${esc(s.nombre)}${fd?` <span style="color:var(--text3);font-size:11px">· ${fd}</span>`:""}</td>
+      ${celdas(s)}
+    </tr>${isExp ? `
+    <tr><td colspan="15" style="padding:0;border-bottom:none">${renderEventoResDetalle(s)}</td></tr>` : ""}`;
+  }
 
   const bodyRows = rows.map(r => {
     totBuffet       += r.buffet;
@@ -9189,28 +9287,18 @@ function renderEventosResTabla(rows) {
     totOtrosGastos  += r.otrosGastos;
     totPremios      += r.premios;
     totNetoPena     += r.totalNetoPena;
-    const isExp = eventoResExpandido.has(r.eventoId);
-    const detalle = isExp ? renderEventoResDetalle(r) : "";
-    const fd = r.fecha ? r.fecha.slice(8)+"/"+r.fecha.slice(5,7)+"/"+r.fecha.slice(0,4) : "";
+    const isExp = eventoResExpandido.has(r.key);
+    const fd = fmtFechaEvento(r.fecha);
+    const fechasTxt = r.subs ? ` <span style="color:var(--text3);font-size:11px">· ${isExp?"▾":"▸"} ${plural(r.cantFechas, "fecha")}</span>` : "";
+    const detalle = !isExp ? ""
+      : r.subs ? r.subs.map(subFila).join("")
+      : `
+    <tr><td colspan="15" style="padding:0;border-bottom:none">${renderEventoResDetalle(r)}</td></tr>`;
     return `
-    <tr class="reint-row" onclick="toggleEventoResDetalle('${esc(escJs(r.eventoId))}')">
-      <td class="jugador-col" title="${esc(r.nombre)}">${esc(r.nombre)}${fd?` <span style="color:var(--text3);font-size:11px">· ${fd}</span>`:""}</td>
-      ${cell(r.buffet)}
-      ${cell(r.gastosBuffet)}
-      ${cellBold(r.totalNetoBuffet)}
-      ${cell(r.otrosIngresos)}
-      ${cell(r.inscripciones)}
-      ${cell(r.retiros)}
-      ${cell(r.tarjetas)}
-      ${cell(r.gastosComida)}
-      ${cellBold(r.totalNetoComida)}
-      ${cell(r.show)}
-      ${cell(r.colaboraciones)}
-      ${cell(r.otrosGastos)}
-      ${cell(r.premios)}
-      ${cellBold(r.totalNetoPena)}
-    </tr>${isExp ? `
-    <tr><td colspan="15" style="padding:0;border-bottom:none">${detalle}</td></tr>` : ""}`;
+    <tr class="reint-row" onclick="toggleEventoResDetalle('${esc(escJs(r.key))}')">
+      <td class="jugador-col" title="${esc(r.nombre)}">${esc(r.nombre)}${fd?` <span style="color:var(--text3);font-size:11px">· ${fd}</span>`:""}${fechasTxt}</td>
+      ${celdas(r)}
+    </tr>${detalle}`;
   }).join("");
 
   const totRow = `<tr class="reint-tot-row">
@@ -9256,9 +9344,10 @@ function renderEventosResTabla(rows) {
     </div>`;
 }
 
-function renderEventoResCard(r) {
-  const isExp = eventoResExpandido.has(r.eventoId);
-  const fd = r.fecha ? r.fecha.slice(8)+"/"+r.fecha.slice(5,7)+"/"+r.fecha.slice(0,4) : "";
+// esSub: subfila de un evento con fechas (una fecha o "General"), que va adentro de la card del padre.
+function renderEventoResCard(r, esSub) {
+  const isExp = eventoResExpandido.has(r.key);
+  const fd = fmtFechaEvento(r.fecha);
   const cols = [
     ["BUFFET", r.buffet], ["GASTOS BUFFET", r.gastosBuffet], ["TOTAL NETO BUFFET", r.totalNetoBuffet],
     ["OTROS INGRESOS", r.otrosIngresos], ["INSCRIPCIONES", r.inscripciones], ["RETIROS", r.retiros],
@@ -9272,19 +9361,24 @@ function renderEventoResCard(r) {
       <div class="val ${v<0?'egr':'ing'}">${v<0?"-":"+"}${fmt(Math.abs(v))}</div>
     </div>`).join("");
 
+  const fechasTxt = r.subs ? ` · ${isExp?"▾":"▸"} ${plural(r.cantFechas, "fecha")}` : "";
+  const detalle = !isExp ? ""
+    : r.subs ? r.subs.map(s => renderEventoResCard(s, true)).join("")
+    : renderEventoResDetalle(r);
+
   return `
-  <div class="reint-card" onclick="toggleEventoResDetalle('${esc(escJs(r.eventoId))}')">
+  <div class="reint-card${esSub ? " evres-sub" : ""}" onclick="toggleEventoResDetalle('${esc(escJs(r.key))}')"${esSub ? ` style="margin:8px 0 0"` : ""}>
     <div class="reint-card-hdr">
-      <span class="reint-card-nombre" title="${esc(r.nombre)}">🎉 ${esc(r.nombre)}${fd?` · ${fd}`:""}</span>
+      <span class="reint-card-nombre" title="${esc(r.nombre)}">${esSub ? "↳" : "🎉"} ${esc(r.nombre)}${fd?` · ${fd}`:""}${fechasTxt}</span>
       <span class="val ${r.totalNetoPena<0?'egr':'ing'}" style="font-family:var(--mono);font-weight:600">${r.totalNetoPena<0?"-":"+"}${fmt(Math.abs(r.totalNetoPena))}</span>
     </div>
     <div class="reint-card-body">${colsHtml}</div>
-    ${isExp ? `<div class="reint-card-detalle" onclick="event.stopPropagation()">${renderEventoResDetalle(r)}</div>` : ""}
+    ${isExp ? `<div class="reint-card-detalle" onclick="event.stopPropagation()">${detalle}</div>` : ""}
   </div>`;
 }
 
 function renderEventosResCards(rows) {
-  return rows.map(renderEventoResCard).join("");
+  return rows.map(r => renderEventoResCard(r)).join("");
 }
 
 const EVENTO_RES_CAT_LABEL = { buffet:"Buffet", gastosBuffet:"Gastos Buffet", tarjetas:"Ingreso Tarjetas", gastosComida:"Gastos Comida", show:"Show", colaboraciones:"Colaboraciones", retiros:"Retiros", otrosGastos:"Otros Gastos", otrosIngresos:"Otros Ingresos", inscripciones:"Inscripciones", premios:"Premios" };
@@ -9301,7 +9395,7 @@ function renderEventoResDetalle(r) {
       entidad: m.cuenta||"", extra: "",
     };
   });
-  return renderDetTabla(`evt_${escJs(r.eventoId)}`, items);
+  return renderDetTabla(`evt_${escJs(r.key || r.eventoId)}`, items);
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -9644,19 +9738,25 @@ async function deletePartido(id) {
 }
 
 // ── Eventos (peñas, torneos y similares) ───────────────────────────────
+// Los eventos con fechas (p. ej. el Nocturno) muestran sus fechas indentadas debajo, de la primera
+// a la última. Los eventos sueltos se ven igual que siempre.
 function renderEventos() {
-  const sorted = [...eventos].sort((a,b) => b.fecha.localeCompare(a.fecha));
-  const list = sorted.map(ev => {
-    const fd = ev.fecha ? ev.fecha.slice(8)+"/"+ev.fecha.slice(5,7)+"/"+ev.fecha.slice(0,4) : "";
+  const item = (ev, esHijo, cantHijos) => {
+    const fd = fmtFechaEvento(ev.fecha);
+    const sub = cantHijos ? [fd, plural(cantHijos, "fecha")].filter(Boolean).join(" · ") : fd;
     return `
-    <div class="entity-item">
+    <div class="entity-item"${esHijo ? ` style="margin-left:22px;padding:8px 12px"` : ""}>
       <div style="flex:1;min-width:0">
-        <div class="entity-name">${esc(ev.nombre)}</div>
-        <div class="entity-sub">${fd}</div>
+        <div class="entity-name">${esHijo ? `<span style="color:var(--text3)">↳</span> ` : ""}${esc(ev.nombre)}</div>
+        <div class="entity-sub">${sub}</div>
       </div>
       <button class="btn-sm accent" onclick="openEventoModal('${ev.id}')">✏️</button>
       <button class="btn-sm danger" id="edel-${ev.id}" onclick="confirmDeleteEvento('${ev.id}')">✕</button>
     </div>`;
+  };
+  const list = eventosRaiz().map(ev => {
+    const hijos = eventoHijos(ev.id);
+    return item(ev, false, hijos.length) + hijos.map(h => item(h, true, 0)).join("");
   }).join("");
   return `
     <button class="btn-secondary" onclick="openEventoModal(null)" style="margin-bottom:12px">+ Agregar Evento</button>
@@ -9665,6 +9765,10 @@ function renderEventos() {
 
 function openEventoModal(eventoId) {
   const ev = eventoId ? eventos.find(x => x.id === eventoId) : null;
+  // Sólo se puede colgar de un evento que no sea fecha de otro, y nunca de sí mismo (un nivel).
+  const tieneHijos = !!ev && eventoHijos(ev.id).length > 0;
+  const padreSel   = ev ? (ev.eventoPadreId || "") : "";
+  const candidatos = eventosRaiz().filter(c => !ev || c.id !== ev.id);
   document.getElementById("modal-root").innerHTML = `
     <div class="modal-overlay" onclick="closeModal(event)">
       <div class="modal-card" onclick="event.stopPropagation()">
@@ -9678,6 +9782,17 @@ function openEventoModal(eventoId) {
           <div class="field">
             <label>Fecha</label>
             <input class="inp" id="eve-fecha" type="date" value="${esc(ev?ev.fecha:today())}">
+          </div>
+          <div class="field">
+            <label>Pertenece a… (opcional)</label>
+            ${tieneHijos ? `
+            <select class="inp" id="eve-padre" disabled><option value="">— Evento principal —</option></select>
+            <p class="note" style="margin-top:4px">Tiene ${plural(eventoHijos(ev.id).length, "fecha propia", "fechas propias")}: no puede pertenecer a otro evento.</p>` : `
+            <select class="inp" id="eve-padre">
+              <option value="">— Ninguno (evento independiente) —</option>
+              ${candidatos.map(c => `<option value="${esc(c.id)}" ${padreSel===c.id?"selected":""}>${esc(c.nombre)}${c.fecha?` · ${fmtFechaEvento(c.fecha)}`:""}</option>`).join("")}
+            </select>
+            <p class="note" style="margin-top:4px">Para cargar una fecha de un torneo: elegí el torneo y poné de nombre "Fecha 1", "Fecha 2"…</p>`}
           </div>
         </div>
         <div class="modal-footer">
@@ -9695,16 +9810,17 @@ async function saveEvento(eventoId) {
   const fecha  = (document.getElementById("eve-fecha")?.value  || "").trim();
   if (!nombre) { toast("Ingresá un nombre", "err"); return; }
   if (!fecha)  { toast("Ingresá una fecha", "err"); return; }
-  const evento = eventoId ? { id:eventoId, nombre, fecha } : { nombre, fecha };
+  const eventoPadreId = (document.getElementById("eve-padre")?.value || "").trim();
+  const evento = eventoId ? { id:eventoId, nombre, fecha, eventoPadreId } : { nombre, fecha, eventoPadreId };
   setBtnState(btnId, "saving");
   try {
     const r = await Storage.saveEvento(evento);
     if (!r.ok) throw new Error(r.error || "Error");
     if (eventoId) {
       const idx = eventos.findIndex(x => x.id === eventoId);
-      if (idx >= 0) eventos[idx] = { ...eventos[idx], nombre, fecha };
+      if (idx >= 0) eventos[idx] = { ...eventos[idx], nombre, fecha, eventoPadreId };
     } else {
-      eventos.push({ id:r.id, nombre, fecha, activo:true });
+      eventos.push({ id:r.id, nombre, fecha, activo:true, eventoPadreId });
     }
     setBtnState(btnId, "saved");
     toast(eventoId ? "Evento actualizado ✓" : "Evento agregado ✓", "ok");
@@ -9716,6 +9832,8 @@ async function saveEvento(eventoId) {
 function confirmDeleteEvento(id) {
   const btn = document.getElementById("edel-"+id);
   if (!btn || btn.disabled) return;
+  const cantHijos = eventoHijos(id).length;
+  if (cantHijos) { toast(`No se puede eliminar: tiene ${plural(cantHijos, "fecha")}. Eliminá primero las fechas.`, "err"); return; }
   if (btn.dataset.confirm) { deleteEvento(id); }
   else {
     btn.dataset.confirm = "1"; btn.textContent = "¿Eliminar?";

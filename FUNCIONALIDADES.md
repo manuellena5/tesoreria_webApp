@@ -53,7 +53,7 @@ Convenciones transversales:
 | **Pagos Jugadores** | ID, JugadorId, JugadorNombre, PartidosIncluidos (JSON), MontoBase, Ajuste, MotivoAjuste, MontoFinal, Estado, FechaPago, MedioPago, Etiqueta, MovimientoID, Mes, Tipo, PartidoID, CodRubroContra, MovimientoOrigenID, Fecha |
 | **Roster Partidos** | IdPartido, JugadorId, JugadorNombre, Rol (titular/suplenteConMin/suplente/noJugo) |
 | **Reservas** (granos) | ID, Fecha, Grano, Tipo (COSECHA/VENTA/AJUSTE/PEDIDO), Kg, Nota, MovimientoID, timestamp, PrecioTn, PedidoID |
-| **Config** | Clave, Valor (pares sueltos: métodos de pago, precios de granos, último comprobante, marcas de seed; `cuentas` se mantiene como respaldo para apps viejas) |
+| **Config** | Clave, Valor (pares sueltos: métodos de pago, precios de granos, último comprobante, cuotas de adherentes de años cerrados en `cuotasAdh_AAAA`, marcas de seed; `cuentas` se mantiene como respaldo para apps viejas) |
 | **Migracion_Log** | timestamp, BatchId, MovId, Campo, ValorOriginal, ValorNuevo |
 | Mapeo público / Config sitio | Las edita M a mano; alimentan el sitio público |
 
@@ -95,8 +95,15 @@ Otros / Internos · Internos.
 - Al guardar muestra un modal con el resumen del movimiento.
 
 ### 3.2 Movimientos del mes
-- Navegación por mes; KPIs de ingresos, egresos, saldo del mes y saldo acumulado del año (con
-  filtro de cuenta, los internos cuentan como ingreso/egreso de esa cuenta).
+- Navegación por mes; KPIs de ingresos, egresos, saldo del mes y **saldo acumulado** (con
+  filtro de cuenta, los internos cuentan como ingreso/egreso de esa cuenta). El acumulado suma desde
+  el primer movimiento hasta el mes elegido —no arranca de cero en enero— y, sin filtro de cuenta,
+  es el mismo número que Resumen › Mensual. Debajo, "Viene de 2026: $X" (saldo al 31/12 del año
+  anterior, con el mismo filtro); no aparece si no hay movimientos anteriores a ese año. Los
+  ajustes suman en el acumulado con su signo (también en Resumen › Mensual), así coincide con la
+  suma de los saldos por cuenta; no entran en ingresos, egresos ni saldo del mes.
+- Los partidos de otro año llevan el año en los filtros, la tabla y el detalle ("Fecha 1 — Colon ·
+  2026"); los del año en curso no. Igual en el selector de partido de Nuevo movimiento.
 - Filtros: tipo, rubro, categoría, cuenta, adherente, jugador/CT, partido, evento, texto;
   elegir un evento con fechas ("Nocturno (todas las fechas)") incluye los movimientos de sus fechas;
   filtros por columna estilo Excel en la vista tabla. Todo insensible a tildes/mayúsculas.
@@ -117,7 +124,10 @@ Otros / Internos · Internos.
 
 ### 3.3 Resumen (sub-pestañas)
 - **Mensual:** totales, saldo por cuenta, tabla por categoría → rubro.
-- **Por partido:** entradas (rubros 1 y 4), buffet (2, ingreso/egreso), gastos de cancha
+- **Por partido:** filtro de torneo por año, del más nuevo al más viejo ("Todo 2027", "Apertura
+  2027", "Clausura 2027", sólo los que existan; un partido sin torneo entra en "Todo 2027"); el
+  selector de partidos muestra sólo los del torneo elegido. El Excel lleva el torneo con año.
+  Columnas: entradas (rubros 1 y 4), buffet (2, ingreso/egreso), gastos de cancha
   (12, 13, 14b, 36), otros; excluye Movilidad y Jugadores y CT. Los movimientos con
   `ItemsDetalle` se prorratean entre partidos. Placa para redes (JSON, o botón que abre el generador de placas con los datos ya cargados;
   la bajada lleva "(Visitante)" si el partido es de visitante) y balance del partido.
@@ -159,8 +169,11 @@ Otros / Internos · Internos.
 - **Jugadores:** alta, renombrar (cascada por ID), baja lógica.
 - **Grupos:** nombre e integrantes (los IDs de jugadores y grupos son únicos entre ambas hojas).
 - **Adherentes:** alta, baja, cuota mensual, historial de pagos con toggle PAGADO/PENDIENTE.
+  En diciembre, botón "Guardar cuotas de AAAA" (ver §4.3).
 - **Partidos:** fecha, rival, fecha nro., local/visitante, torneo, entradas damas/caballeros;
-  asociación rápida de movimientos a un partido.
+  asociación rápida de movimientos a un partido. El torneo se guarda sin año ("Apertura") y se
+  muestra con el año de la fecha del partido ("Apertura 2027"). No se puede repetir torneo + número
+  de fecha **dentro del mismo año**.
 - **Cobros** (Config Jugadores): montos por rol, frecuencia, alias, celular, apodo, día de pago,
   rubro de sueldo, premios.
 - **Eventos:** peñas, torneos y otros eventos. Un evento puede tener **fechas** (eventos hijos):
@@ -178,7 +191,10 @@ Otros / Internos · Internos.
 - **Mensual:** sueldo mensual/quincenal, edición de montos pendientes, descuentos y premios.
 - **Transferencias:** liquidación **de a un jugador** (un modal, un solo guardado) que genera los
   egresos: sueldo bruto y contrapartidas de descuentos como movimientos separados, cada uno con
-  su rubro. Se puede revertir una liquidación.
+  su rubro. Se puede revertir una liquidación. Para elegir ofrece los partidos del año en curso, los
+  de los últimos 60 días, los ya tildados y cualquiera con un pago pendiente; el resto, con "Ver
+  anteriores". En todo el módulo, un partido de otro año lleva el año en la etiqueta (el
+  comprobante y la placa no cambian).
 - Comprobante de pago (imagen) editable, envío por WhatsApp (link wa.me + imagen al
   portapapeles), envío en lote (frena ante un problema, no saltea en silencio), copiar alias,
   texto para transferir por Mercado Pago.
@@ -241,6 +257,12 @@ Otros / Internos · Internos.
 - Un egreso de rubro 6 con adherente elegido es una devolución: en Resumen > Adherentes resta de
   la cuota del mes (neto = ingresos − egresos) y aparece en el detalle con monto negativo. No
   toca `Pagos_Adh`. Egresos de otros rubros con adherente no restan.
+- **Cuotas por año (desde 2026):** la hoja `Adherentes` tiene sólo la cuota vigente. Las del año que
+  cierra se guardan en Config (`cuotasAdh_2026` = JSON por ID: nombre, cuota mensual, cuotas por año) y
+  se usan al mirar ese año o sus meses. Se guardan con el botón de Entidades › Adherentes en
+  diciembre (volver a guardar pide confirmar) o solas antes de la primera alta, edición o baja de un
+  adherente del año siguiente; si ese guardado falla, el cambio no se hace. Un año sin guardar usa la
+  cuota vigente. "Todos los años" compara contra la cuota vigente de un solo año.
 
 ### 4.4 Pagos a jugadores
 - Monto por partido según rol; mensual/quincenal según ficha.
@@ -314,6 +336,7 @@ cargan el `<script>` de index.html en Node.
 | adherentes.js | Cuota neta de adherentes: devoluciones de rubro 6 restan, otros rubros no |
 | pendientes.js | Cola offline: borrar altas y ediciones pendientes, que la cola no se trabe |
 | eventos.js | Rubros de eventos 54–64: catálogos front/back iguales y `migrarRubrosEventos` |
+| cambio_anio.js | Cambio de año: repetidos y filtro de torneo por año, saldo acumulado con el historial (igual a Resumen › Mensual) y "Viene de", año en las etiquetas de partidos, partidos a la vista en Transferencias, cuotas de adherentes de cada año |
 | eventos_fechas.js | Fechas dentro de un evento: columna nueva en hojas viejas, un solo nivel, no borrar con fechas, `checkIntegridad`, sitio público, Resumen › Eventos sin doble conteo y por mes, filtro y selectores, eventos viejos sin cambios |
 
 ---
@@ -334,6 +357,8 @@ a partir del historial de git.
 
 | Fecha | Cambio |
 |---|---|
+| 2026-12-24 | Adherentes: las cuotas de cada año quedan guardadas (botón en diciembre, o solas antes del primer cambio del año siguiente), así actualizarlas en 2027 no cambia la deuda de 2026. |
+| 2026-12-23 | Cambio de año: el control de partidos repetidos y el filtro de Resumen › Por partido distinguen el año (sale de la fecha; la hoja no cambia); el saldo acumulado de Movimientos suma todo el historial y muestra "Viene de 2026"; los ajustes pasan a sumar en el acumulado (Movimientos y Resumen › Mensual); los partidos de otro año llevan el año en selectores y etiquetas; Transferencias muestra los partidos recientes o con pagos pendientes, y el resto con "Ver anteriores". |
 | 2026-12-13 | Fechas dentro de un evento: columna `Eventos.EventoPadreID` (un solo nivel). "Pertenece a…" en el modal, fechas indentadas en Entidades, selector de evento agrupado ("Nocturno (general)" / "Nocturno · Fecha 3"), el filtro por un padre incluye sus fechas, Resumen › Eventos con una fila por evento raíz que se despliega por fecha, y el sitio público agrupa por padre. No se puede borrar un evento con fechas. Movimientos no cambia. |
 | 2026-11-30 | Rubros de eventos: 54–62 pasan de `PEÑA-…` / "Peñas y Eventos" a `EVENTO - …` / "Eventos"; nuevos 63 EVENTO - INSCRIPCIONES y 64 EVENTO - PREMIOS (columnas nuevas en Resumen › Eventos y en el neto del sitio público). `migrarRubrosEventos()` reescribe el nombre y la categoría en los movimientos viejos. El rubro 7 (PEÑAS - INGRESOS VARIOS) queda deshabilitado (`legacy`): no se ofrece al cargar. |
 | 2026-11-18 | Adherentes: los egresos de rubro 6 con adherente elegido (devoluciones) restan de su cuota; la planilla muestra ingreso − egreso. |

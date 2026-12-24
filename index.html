@@ -172,6 +172,10 @@ textarea.inp { resize:none; }
 .stat-val.acc { color:var(--accent); }
 .stat-sub   { font-size:9.5px; color:var(--text3); margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 
+/* "Viene de 2026: $X": si no entra en una línea baja a la siguiente, nunca se corta el monto. */
+.stat-sub.kpi-viene { white-space:normal; line-height:1.3; }
+.stat-sub.kpi-viene:empty { display:none; }
+
 /* ── Filters ── */
 .filter-row { display:flex; gap:6px; overflow-x:auto; scrollbar-width:none; margin-bottom:10px; padding-bottom:2px; }
 .filter-row::-webkit-scrollbar { display:none; }
@@ -221,6 +225,7 @@ textarea.inp { resize:none; }
 .movc-kpis .stat-card { padding:8px 12px; }
 .movc-kpis .stat-label { font-size:10px; color:var(--text2); }
 .movc-kpis .stat-val { font-size:16px; font-weight:500; }
+.movc-kpis .stat-sub { font-size:11px; color:var(--text2); }
 .movc-imp { border:1px solid rgba(251,191,36,.3); background:var(--warn-bg); border-radius:var(--rs); margin-bottom:10px; overflow:hidden; }
 .movc-imp.ok { border-color:rgba(74,222,128,.3); background:rgba(74,222,128,.07); }
 .movc-imp-head { width:100%; min-height:44px; display:flex; align-items:center; gap:8px; padding:0 12px; background:none; border:none; color:var(--text); font-family:var(--font); font-size:13px; text-align:left; cursor:pointer; }
@@ -1145,6 +1150,9 @@ let impDebCred    = JSON.parse(JSON.stringify(IMPDC_DEFAULT));
 let cuentasDet    = [];
 let reservas      = [];
 let preciosGranos = { Soja: 480000, Trigo: 293600 };
+// Cuotas de adherentes de años ya guardados: { "2026": { idAdherente: [nombre, cuotaMensual, cuotasAnuales] } }.
+// Una clave de Config por año. Un año que no está acá usa las cuotas vigentes (ver cuotasDelAnio).
+let cuotasPorAnio = {};
 
 // Módulo de Pagos a Jugadores
 let configJugadores = [];
@@ -1162,6 +1170,7 @@ let sharedMes     = nowMes();
 let entidadesTab  = "jugadores";
 let pagosJugTab   = "partido";
 let pjPartidoSel  = null;
+let pjVerAnteriores = false;   // Transferencias: mostrar también los partidos viejos sin nada pendiente
 let pjPartidosSel = [];   // fechas tildadas en Transferencias; arranca vacío a propósito (ver renderTransferencias)
 let pjSoloPendientes = false; // filtro de Transferencias: esconder a los jugadores que ya están al día
 let pjExcluirMensuales = false; // filtro de Transferencias: esconder a los que cobran por mes
@@ -1461,9 +1470,44 @@ function fechaCorta(fecha) {
   if (isNaN(d.getTime())) return dd + "/" + mm;
   return DIAS_SEMANA[d.getDay()] + " " + dd + "/" + mm;
 }
-function partidoLabel(partidoId) {
+// ── Año de un partido ─────────────────────────────────────────
+// La hoja guarda el torneo sin año ("Apertura"): el año sale siempre de la fecha del partido.
+/** Los 4 dígitos del año de `p.fecha`, o "" si no tiene. */
+function anioPartido(p) {
+  const m = /^(\d{4})-/.exec(String((p && p.fecha) || ""));
+  return m ? m[1] : "";
+}
+/** "Apertura 2027". Sin torneo, ""; sin fecha, sólo el torneo. */
+function torneoConAnio(p) {
+  const torneo = String((p && p.torneo) || "").trim();
+  const anio   = anioPartido(p);
+  return torneo && anio ? torneo + " " + anio : torneo;
+}
+/** Agrega " · 2026" a la etiqueta de un partido que no es del año en curso: "Fecha 1 — Rival" se
+ *  repite todos los años. Los del año actual (y los que no tienen fecha) quedan igual. */
+function conAnioPartido(texto, p, anioActual) {
+  const anio = anioPartido(p);
+  return anio && anio !== String(anioActual || today().slice(0, 4)) ? texto + " · " + anio : texto;
+}
+/** Más nuevo primero; un partido sin fecha va al final. */
+function cmpPartidoReciente(a, b) { return String(b.fecha || "").localeCompare(String(a.fecha || "")); }
+/** Otro partido activo con el mismo torneo, número de fecha y año que `datos`, o undefined. */
+function partidoRepetido(datos) {
+  return partidos.find(p => p.id !== datos.id && p.activo !== false
+    && normStr(p.torneo) === normStr(datos.torneo)
+    && normStr(p.numeroFecha) === normStr(datos.numeroFecha)
+    && anioPartido(p) === anioPartido(datos));
+}
+/** "Ya hay una Fecha 1 en el Apertura 2027." */
+function msgPartidoRepetido(p) {
+  const nro    = String(p.numeroFecha || "").trim();
+  const torneo = torneoConAnio(p);
+  return "Ya hay una " + (/^\d+$/.test(nro) ? "Fecha " + nro : nro) + " en "
+       + (torneo ? "el " + torneo : anioPartido(p)) + ".";
+}
+function partidoLabel(partidoId, anioActual) {
   const p = partidos.find(x => x.id === partidoId);
-  return p ? p.numeroFecha + " \u2014 " + p.rival : "";
+  return p ? partidoResLabel(p, anioActual) : "";
 }
 // Obtiene el mes YYYY-MM del registro usando m.mes (más confiable) con fallback a la fecha
 function mesFromRecord(m) {
@@ -1717,7 +1761,7 @@ function saveSnapshotToCache() {
   const payload = JSON.stringify({
     movimientos, jugadores, grupos, adherentes, pagos, partidos, reservas, eventos,
     configJugadores, rosterPartidos, pagosJugadores,
-    cuentas, metodos, preciosGranos, impDebCred, cuentasDet, savedAt: Date.now()
+    cuentas, metodos, preciosGranos, impDebCred, cuentasDet, cuotasPorAnio, savedAt: Date.now()
   });
   // El snapshot "en vivo" es el que usa el arranque rápido: tiene prioridad sobre las copias
   // diarias. Guardar el estado completo N veces (una en vivo + una por día) no escala — con
@@ -1819,6 +1863,7 @@ function verSnapshotDe(fecha) {
   if (snap.cuentas && snap.cuentas.length) cuentas = snap.cuentas;
   if (snap.metodos && snap.metodos.length) metodos = snap.metodos;
   if (snap.preciosGranos) preciosGranos = snap.preciosGranos;
+  cuotasPorAnio = snap.cuotasPorAnio || {};
   if (snap.impDebCred) impDebCred = snap.impDebCred;
   if (snap.cuentasDet && snap.cuentasDet.length) applyCuentasDet(snap.cuentasDet);
   viendoSnapshotHistorico = fecha;
@@ -2208,6 +2253,7 @@ async function loadAllData(_esReintento) {
     if (rCfg.ok) {
       applyCuentasMetodos(rCfg.config || {});
       applyPreciosGranos(rCfg.config || {});
+      applyCuotasPorAnio(rCfg.config || {});
       ultimoComprobante = Number((rCfg.config || {}).ultimoComprobante || 0) || 0;
       // If not yet seeded, run initSeed
       if (!rCfg.config || !rCfg.config.seeded) {
@@ -2275,6 +2321,7 @@ function loadFromCacheIfAny() {
   if (snap.cuentas && snap.cuentas.length) cuentas = snap.cuentas;
   if (snap.metodos && snap.metodos.length) metodos = snap.metodos;
   if (snap.preciosGranos) preciosGranos = snap.preciosGranos;
+  cuotasPorAnio = snap.cuotasPorAnio || {};
   if (snap.impDebCred) impDebCred = snap.impDebCred;
   if (snap.cuentasDet && snap.cuentasDet.length) applyCuentasDet(snap.cuentasDet);
   updateBadge();
@@ -2561,10 +2608,10 @@ function renderNuevo() {
           <option value="">— Sin partido —</option>
           ${[...partidos]
             .filter(p => p.activo)
-            .sort((a,b) => b.fecha.localeCompare(a.fecha))
+            .sort(cmpPartidoReciente)
             .map(p => {
               const fd = p.fecha ? p.fecha.slice(8)+"/"+p.fecha.slice(5,7) : "";
-              const label = `${p.numeroFecha} — ${p.rival} (${p.condicion==="LOCAL"?"Local":"Visitante"}) · ${fd}`;
+              const label = conAnioPartido(`${p.numeroFecha} — ${p.rival} (${p.condicion==="LOCAL"?"Local":"Visitante"}) · ${fd}`, p);
               return `<option value="${esc(p.id)}" ${F.partidoId===p.id?"selected":""}>${esc(label)}</option>`;
             }).join("")}
         </select>
@@ -3347,25 +3394,38 @@ function handleDeleteError(btnId, e) {
 // TAB 2 — MOVIMIENTOS DEL MES
 // ══════════════════════════════════════════════════════════════
 
-// Saldo acumulado del año en curso (Enero → mes seleccionado), respetando el filtro de cuenta activo.
-// Mismo criterio que el saldo del mes: INGRESO/EGRESO suman siempre; los INTERNO sólo impactan
-// cuando hay una cuenta puntual filtrada (transferencia real hacia/desde esa cuenta).
-function calcSaldoAcumuladoAnio(cuentaFiltro) {
-  const anioSel = sharedMes.slice(0,4);
-  const mesNumSel = mesToNum(sharedMes);
-  const movAcc = movimientos
-    .filter(m => m.fecha && m.fecha.slice(0,4) === anioSel && mesToNum(mesFromRecord(m)) <= mesNumSel)
-    .filter(m => !cuentaFiltro || m.cuenta === cuentaFiltro || m.cuentaDestino === cuentaFiltro);
-  let ingAcc = movAcc.filter(m => m.tipo === "INGRESO").reduce((s,m) => s + m.ingreso, 0);
-  let egrAcc = movAcc.filter(m => m.tipo === "EGRESO" ).reduce((s,m) => s + m.egreso,  0);
-  if (cuentaFiltro) {
-    for (const m of movAcc) {
-      if (m.tipo !== "INTERNO") continue;
-      if (m.cuenta === cuentaFiltro)        egrAcc += m.montoFinal;
-      if (m.cuentaDestino === cuentaFiltro) ingAcc += m.montoFinal;
+// Saldo acumulado desde el primer movimiento hasta `mes` inclusive, respetando el filtro de cuenta.
+// INGRESO, EGRESO y AJUSTE suman siempre; los INTERNO sólo impactan cuando hay una cuenta puntual
+// filtrada (transferencia real hacia/desde esa cuenta). Los ajustes entran con su signo porque
+// corrigen el saldo real: así el acumulado es la suma de los saldos por cuenta (calcSaldosCuentas).
+// El "Saldo mes" no los incluye: no son plata que entró o salió en el mes.
+// El mes sale de la fecha. Resumen › Mensual usa esta misma función.
+function movsHastaMes(mes, cuentaFiltro) {
+  const hasta = mesToNum(mes);
+  return movimientos.filter(m => mesToNum(getMes(m.fecha)) <= hasta
+    && (!cuentaFiltro || m.cuenta === cuentaFiltro || m.cuentaDestino === cuentaFiltro));
+}
+function calcSaldoAcumulado(mes, cuentaFiltro) {
+  let saldo = 0;
+  for (const m of movsHastaMes(mes, cuentaFiltro)) {
+    if (m.tipo === "INGRESO")     saldo += m.ingreso;
+    else if (m.tipo === "EGRESO") saldo -= m.egreso;
+    else if (m.tipo === "AJUSTE") saldo += m.montoFinal;
+    else if (m.tipo === "INTERNO" && cuentaFiltro) {
+      if (m.cuenta === cuentaFiltro)        saldo -= m.montoFinal;
+      if (m.cuentaDestino === cuentaFiltro) saldo += m.montoFinal;
     }
   }
-  return ingAcc - egrAcc;
+  return saldo;
+}
+/** "Viene de 2026: $X": lo acumulado al 31/12 del año anterior al de `mes`. "" si no hay
+ *  movimientos (de esa cuenta, si hay filtro) anteriores a ese año. */
+function saldoVieneDeTexto(mes, cuentaFiltro) {
+  const anioAnt = String(Number(mes.slice(0, 4)) - 1);
+  const dic = anioAnt + "-12";
+  if (!movsHastaMes(dic, cuentaFiltro).length) return "";
+  const saldo = calcSaldoAcumulado(dic, cuentaFiltro);
+  return `Viene de ${anioAnt}: ${saldo<0?"-":""}${fmt(saldo)}`;
 }
 
 function renderMovimientos() {
@@ -3373,7 +3433,7 @@ function renderMovimientos() {
   const ingTotal = movMes.filter(m => m.tipo === "INGRESO").reduce((s,m) => s + m.ingreso, 0);
   const egrTotal = movMes.filter(m => m.tipo === "EGRESO" ).reduce((s,m) => s + m.egreso,  0);
   const saldo    = ingTotal - egrTotal;
-  const saldoAcc = calcSaldoAcumuladoAnio(listFiltros.cuenta);
+  const saldoAcc = calcSaldoAcumulado(sharedMes, listFiltros.cuenta);
 
   // Build unique lists for filter dropdowns
   const cats        = [...new Set(movimientos.map(m => m.categoria).filter(Boolean))].sort();
@@ -3416,8 +3476,9 @@ function renderMovimientos() {
         <div class="stat-val ${saldo>=0?"ing":"egr"}" id="kpi-saldo">${saldo<0?"-":""}${fmt(saldo)}</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">Saldo acum. ${sharedMes.slice(0,4)}</div>
+        <div class="stat-label">Saldo acumulado</div>
         <div class="stat-val ${saldoAcc>=0?"ing":"egr"}" id="kpi-saldo-acc">${saldoAcc<0?"-":""}${fmt(saldoAcc)}</div>
+        <div class="stat-sub kpi-viene" id="kpi-saldo-viene">${saldoVieneDeTexto(sharedMes, listFiltros.cuenta)}</div>
       </div>
     </div>
     <div id="kpi-filter-note" class="note" style="margin:-8px 0 14px"></div>
@@ -3474,8 +3535,8 @@ function renderMovimientos() {
       <select class="inp" id="fil-partido" style="flex:1" onchange="listFiltros.partido=this.value; renderMovList()">
         <option value="">— Todos los partidos —</option>
         <option value="__sin__" ${listFiltros.partido==="__sin__"?"selected":""}>Sin partido asignado</option>
-        ${[...partidos].sort((a,b)=>b.fecha.localeCompare(a.fecha)).map(p => {
-          const label = p.numeroFecha + " — " + p.rival;
+        ${[...partidos].sort(cmpPartidoReciente).map(p => {
+          const label = partidoResLabel(p);
           return `<option value="${esc(p.id)}" ${listFiltros.partido===p.id?"selected":""}>${esc(label)}</option>`;
         }).join("")}
       </select>` : ""}
@@ -3561,7 +3622,6 @@ function movCardsLayoutHtml(cats, rubrosUniq) {
   const chips = movCardsChips();
   const chipsHtml = chips.map(([lbl, val, key]) =>
     `<span class="movc-chip"><span>${esc(lbl)}: ${esc(val)}</span><button aria-label="Quitar filtro ${esc(lbl)}" onclick="movCardsQuitar('${key}')">✕</button></span>`).join("");
-  const anio = sharedMes.slice(0, 4);
 
   return `
     <div class="movc-top">
@@ -3578,7 +3638,7 @@ function movCardsLayoutHtml(cats, rubrosUniq) {
       <div class="stat-card"><div class="stat-label">Ingresos</div><div class="stat-val ing" id="kpi-ing">—</div></div>
       <div class="stat-card"><div class="stat-label">Egresos</div><div class="stat-val egr" id="kpi-egr">—</div></div>
       <div class="stat-card"><div class="stat-label">Saldo mes</div><div class="stat-val" id="kpi-saldo">—</div></div>
-      <div class="stat-card"><div class="stat-label">Saldo acum. ${anio}</div><div class="stat-val" id="kpi-saldo-acc">—</div></div>
+      <div class="stat-card"><div class="stat-label">Saldo acumulado</div><div class="stat-val" id="kpi-saldo-acc">—</div><div class="stat-sub kpi-viene" id="kpi-saldo-viene"></div></div>
     </div>
     <div id="kpi-filter-note" class="note" style="margin:-4px 0 10px"></div>
     ${impDCCompactHtml()}
@@ -3634,8 +3694,8 @@ function movFiltrosSheetHtml(cats, rubrosUniq) {
         <select class="inp" id="fil-partido" aria-label="Partido" onchange="listFiltros.partido=this.value; renderMovList()">
           <option value="">Todos</option>
           <option value="__sin__" ${listFiltros.partido==="__sin__"?"selected":""}>Sin partido asignado</option>
-          ${[...partidos].sort((a,b)=>b.fecha.localeCompare(a.fecha)).map(p =>
-            `<option value="${esc(p.id)}" ${listFiltros.partido===p.id?"selected":""}>${esc(p.numeroFecha + " — " + p.rival)}</option>`).join("")}
+          ${[...partidos].sort(cmpPartidoReciente).map(p =>
+            `<option value="${esc(p.id)}" ${listFiltros.partido===p.id?"selected":""}>${esc(partidoResLabel(p))}</option>`).join("")}
         </select>
       </div>` : "";
   const eventoSel = eventos.length ? `
@@ -4066,11 +4126,11 @@ function renderMovKpis(movMes) {
   }
   const kpiSaldoAcc = document.getElementById("kpi-saldo-acc");
   if (kpiSaldoAcc) {
-    const saldoAcc = calcSaldoAcumuladoAnio(cuentaFiltro);
+    const saldoAcc = calcSaldoAcumulado(sharedMes, cuentaFiltro);
     kpiSaldoAcc.textContent = (saldoAcc<0?"-":"") + fmt(saldoAcc);
     kpiSaldoAcc.className = "stat-val " + (saldoAcc>=0?"ing":"egr");
-    const lblAcc = kpiSaldoAcc.previousElementSibling;
-    if (lblAcc) lblAcc.textContent = `Saldo acum. ${sharedMes.slice(0,4)}`;
+    const kpiViene = document.getElementById("kpi-saldo-viene");
+    if (kpiViene) kpiViene.textContent = saldoVieneDeTexto(sharedMes, cuentaFiltro);
   }
   const filtersActive = listFiltrosActive();
   const noteEl = document.getElementById("kpi-filter-note");
@@ -4664,9 +4724,7 @@ function renderResumen() {
   const egrMes  = movMes.filter(m => m.tipo==="EGRESO" ).reduce((s,m) => s+m.egreso,  0);
   const saldoMes = ingMes - egrMes;
 
-  const ingAcc  = movHasta.filter(m => m.tipo==="INGRESO").reduce((s,m) => s+m.ingreso, 0);
-  const egrAcc  = movHasta.filter(m => m.tipo==="EGRESO" ).reduce((s,m) => s+m.egreso,  0);
-  const saldoAcc = ingAcc - egrAcc;
+  const saldoAcc = calcSaldoAcumulado(sharedMes, "");
 
   // Saldo por cuenta (todos los movimientos)
   const saldosCuentas = calcSaldosCuentas(movHasta);
@@ -5051,11 +5109,38 @@ function calcPartidoResumenRows() {
     });
 }
 
-function partidoResLabel(p) { return `${p.numeroFecha} — ${p.rival}`; }
+function partidoLabelSinAnio(p) { return `${p.numeroFecha} — ${p.rival}`; }
+function partidoResLabel(p, anioActual) { return conAnioPartido(partidoLabelSinAnio(p), p, anioActual); }
+
+// ── Filtro de torneo de Por partido ──
+// El valor elegido es el mismo texto que se ve: "" (todos), "Todo 2027" o "Apertura 2027".
+/** Opciones, del año más nuevo al más viejo: "Todo AAAA" y los torneos que existan ese año. */
+function torneoOpciones(lista) {
+  const anios = [...new Set(lista.map(anioPartido).filter(Boolean))].sort().reverse();
+  return anios.flatMap(anio => ["Todo " + anio].concat(
+    [...new Set(lista.filter(p => anioPartido(p) === anio).map(torneoConAnio).filter(Boolean))].sort()));
+}
+function partidoEnTorneo(p, filtro) {
+  if (!filtro) return true;
+  const anio = anioPartido(p);
+  return !!anio && (filtro === "Todo " + anio || filtro === torneoConAnio(p));
+}
+/** Opciones del selector de partidos: sólo los del torneo elegido. */
+function partidoResPartidoOptions(allRows) {
+  return `<option value="">Todos los partidos</option>` +
+    allRows.map(r => r.p).filter(p => partidoEnTorneo(p, partidoResFiltroTorneo)).sort(cmpPartidoReciente)
+      .map(p => `<option value="${esc(p.id)}" ${partidoResFiltroPartidoId===p.id?"selected":""}>${esc(partidoResLabel(p))}</option>`).join("");
+}
+/** Limpia un torneo que ya no existe y un partido que no es del torneo elegido. */
+function partidoResValidarFiltros(allRows) {
+  if (partidoResFiltroTorneo && !torneoOpciones(allRows.map(r => r.p)).includes(partidoResFiltroTorneo)) partidoResFiltroTorneo = "";
+  if (partidoResFiltroPartidoId && !allRows.some(r => r.p.id === partidoResFiltroPartidoId
+      && partidoEnTorneo(r.p, partidoResFiltroTorneo))) partidoResFiltroPartidoId = "";
+}
 
 function partidoResOrdenValor(r, col) {
   switch (col) {
-    case "fecha":        return r.p.fecha;
+    case "fecha":        return r.p.fecha || "";
     // Los partidos sin asistencia cargada van al fondo en el orden descendente (el default), en vez
     // de mezclarse con los que efectivamente no tuvieron público.
     case "publico":       return partidoEntradasTotal(r.p) ?? -1;
@@ -5091,6 +5176,10 @@ function setPartidoResOrden(col) {
 
 function setPartidoResFiltroTorneo(v) {
   partidoResFiltroTorneo = v;
+  const allRows = calcPartidoResumenRows();
+  partidoResValidarFiltros(allRows);
+  const selPartido = document.getElementById("partido-res-partido");
+  if (selPartido) selPartido.innerHTML = partidoResPartidoOptions(allRows);
   document.getElementById("partido-res-body").innerHTML = renderPartidoResumenBody();
 }
 
@@ -5142,7 +5231,7 @@ function thOrdenPartidoRes(col, label) {
 
 function partidoResFiltrarYOrdenar() {
   let rows = calcPartidoResumenRows();
-  if (partidoResFiltroTorneo)    rows = rows.filter(r => r.p.torneo === partidoResFiltroTorneo);
+  if (partidoResFiltroTorneo)    rows = rows.filter(r => partidoEnTorneo(r.p, partidoResFiltroTorneo));
   if (partidoResFiltroPartidoId) rows = rows.filter(r => r.p.id === partidoResFiltroPartidoId);
   return ordenarPartidoRes(rows);
 }
@@ -5222,6 +5311,13 @@ function renderPartidoResumenBody() {
     </div>`;
 }
 
+/** "por_partido_Apertura-2027_todos_2027-03-15.xlsx" */
+function partidoResNombreArchivo() {
+  const torneoPart  = (partidoResFiltroTorneo || "todos").replace(/\s+/g, "-");
+  const partidoPart = partidoResFiltroPartidoId ? "1partido" : "todos";
+  return `por_partido_${torneoPart}_${partidoPart}_${today()}.xlsx`;
+}
+
 function exportPartidoResExcel() {
   if (typeof XLSX === "undefined") { toast("SheetJS no cargó", "err"); return; }
 
@@ -5230,7 +5326,7 @@ function exportPartidoResExcel() {
 
   const headers = ["Partido","Torneo","Caballeros","Damas","Público","Buffet","G.Buffet","G.Cancha","Otros Egr.","Entradas","Otros Ing.","Neto Buffet","Total Neto"];
   const dataRows = rows.map(({p, pg, netoBuffet, totalNeto}) => [
-    partidoResLabel(p), p.torneo || "",
+    partidoResLabel(p), torneoConAnio(p),
     p.entradasCaballeros ?? "", p.entradasDamas ?? "", partidoEntradasTotal(p) ?? "",
     pg.buffetIng || "", pg.buffetEgr || "", pg.gastosCancha || "", pg.otrosEgr || "",
     pg.entradas || "", pg.otrosIng || "", netoBuffet || "", totalNeto || ""
@@ -5238,12 +5334,10 @@ function exportPartidoResExcel() {
 
   const wb = XLSX.utils.book_new();
   const ws = XLSX.utils.aoa_to_sheet([headers, ...dataRows]);
-  ws["!cols"] = [28,12,10,12,10,12,12,12,12,12,12,12,12].map(w => ({wch:w}));
+  ws["!cols"] = [34,16,10,12,10,12,12,12,12,12,12,12,12].map(w => ({wch:w}));
   XLSX.utils.book_append_sheet(wb, ws, "Por Partido");
 
-  const torneoPart  = partidoResFiltroTorneo || "todos";
-  const partidoPart = partidoResFiltroPartidoId ? "1partido" : "todos";
-  XLSX.writeFile(wb, `por_partido_${torneoPart}_${partidoPart}_${today()}.xlsx`);
+  XLSX.writeFile(wb, partidoResNombreArchivo());
   toast("Excel exportado ✓", "ok");
 }
 
@@ -5346,7 +5440,7 @@ function placaSaldoFinal(json) {
 function placaDatosDePartido(partidoId) {
   const row = calcPartidoResumenRows().find(r => r.p.id === partidoId);
   if (!row) return null;
-  return { json: armarPlacaJson(row), totalNeto: row.totalNeto, label: partidoResLabel(row.p) };
+  return { json: armarPlacaJson(row), totalNeto: row.totalNeto, label: partidoLabelSinAnio(row.p) };
 }
 
 // Estado del modal mientras está abierto: el JSON que se está editando más el Total Neto del
@@ -5534,23 +5628,17 @@ function renderPartidoResumen() {
   const allRows = calcPartidoResumenRows();
   if (!allRows.length) return "";
 
-  const torneos = [...new Set(allRows.map(r => r.p.torneo).filter(Boolean))].sort();
-  if (partidoResFiltroTorneo && !torneos.includes(partidoResFiltroTorneo)) partidoResFiltroTorneo = "";
-  if (partidoResFiltroPartidoId && !allRows.some(r => r.p.id === partidoResFiltroPartidoId)) partidoResFiltroPartidoId = "";
+  partidoResValidarFiltros(allRows);
 
   const torneoOptions = `<option value="">Todos los torneos</option>` +
-    torneos.map(t => `<option value="${esc(t)}" ${partidoResFiltroTorneo===t?"selected":""}>${esc(t)}</option>`).join("");
-
-  const partidoOptions = `<option value="">Todos los partidos</option>` +
-    allRows.slice().sort((a,b) => b.p.fecha.localeCompare(a.p.fecha))
-      .map(r => `<option value="${r.p.id}" ${partidoResFiltroPartidoId===r.p.id?"selected":""}>${esc(partidoResLabel(r.p))}</option>`).join("");
+    torneoOpciones(allRows.map(r => r.p)).map(t => `<option value="${esc(t)}" ${partidoResFiltroTorneo===t?"selected":""}>${esc(t)}</option>`).join("");
 
   return `
     <div class="sec-hdr" style="margin-top:16px"><span class="sec-title">Por Partido (todos)</span></div>
     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap">
       <div style="display:flex;gap:8px;flex-wrap:wrap;flex:1;min-width:200px">
         <select class="inp" style="flex:1;min-width:140px" onchange="setPartidoResFiltroTorneo(this.value)">${torneoOptions}</select>
-        <select class="inp" style="flex:1;min-width:140px" onchange="setPartidoResFiltroPartido(this.value)">${partidoOptions}</select>
+        <select class="inp" id="partido-res-partido" style="flex:1;min-width:140px" onchange="setPartidoResFiltroPartido(this.value)">${partidoResPartidoOptions(allRows)}</select>
       </div>
       <button class="btn-sm accent" onclick="exportPartidoResExcel()">📥 Exportar a Excel</button>
     </div>
@@ -7690,13 +7778,118 @@ function montoAdherente(m) {
   return m.tipo === "INGRESO" ? (+m.ingreso || 0) : -(+m.egreso || 0);
 }
 
+// ── Cuotas de cada año ──
+// La hoja Adherentes tiene una sola cuota por persona: la vigente. Para que cambiarla en 2027 no
+// cambie la deuda de 2026, las cuotas del año que cierra se guardan en Config ("cuotasAdh_2026").
+// Se guardan con el botón de Entidades > Adherentes en diciembre o, si nadie lo tocó, solas antes
+// del primer cambio del año siguiente.
+const CUOTAS_ANIO_CLAVE = "cuotasAdh_";
+const CUOTAS_ANIO_DESDE = 2026;   // de antes no hay forma de saber qué cuota regía
+
+function applyCuotasPorAnio(config) {
+  const out = {};
+  for (const k of Object.keys(config)) {
+    if (!/^cuotasAdh_\d{4}$/.test(k)) continue;
+    try {
+      const v = JSON.parse(config[k]);
+      if (v && typeof v === "object") out[k.slice(CUOTAS_ANIO_CLAVE.length)] = v;
+    } catch(e) {}
+  }
+  cuotasPorAnio = out;
+}
+
+// Adherentes con la cuota que regía en ese año. Se busca por ID: si después le cambiaron el nombre
+// se usa el nuevo, que es el que tienen sus movimientos; si lo dieron de baja, sigue figurando.
+function cuotasDelAnio(anio) {
+  const guardadas = cuotasPorAnio[anio];
+  if (!guardadas) return adherentes;
+  return Object.keys(guardadas).map(id => {
+    const [nombre, cuotaMensual, cuotasAnuales] = guardadas[id];
+    const actual = adherentes.find(a => a.id === id) || {};
+    const enMov  = actual.nombre ? null : movimientos.find(m => m.adherenteId === id && m.adherente);
+    return { id, nombre: actual.nombre || (enMov && enMov.adherente) || nombre,
+             cuotaMensual: +cuotaMensual || 0, cuotasAnuales: +cuotasAnuales || 0 };
+  });
+}
+
+// Lee la lista del servidor y no la de pantalla, que puede estar vieja o incompleta. Sin `pisar`,
+// si otro dispositivo ya guardó ese año, se respeta lo guardado.
+async function guardarCuotasAnio(anio, pisar) {
+  const [rCfg, rAdh] = await Promise.all([Storage.getConfig(), Storage.listAdherentes()]);
+  if (!rCfg.ok || !rAdh.ok) throw new Error(`No se pudieron guardar las cuotas de ${anio}. Probá de nuevo.`);
+  applyCuotasPorAnio(rCfg.config || {});
+  if (cuotasPorAnio[anio] && !pisar) return;
+  const lista = rAdh.adherentes || [];
+  if (!lista.length) return;
+  const datos = {};
+  for (const a of lista) datos[a.id] = [a.nombre, a.cuotaMensual || 0, a.cuotasAnuales || 0];
+  const r = await Storage.saveConfig(CUOTAS_ANIO_CLAVE + anio, JSON.stringify(datos));
+  if (!r.ok) throw new Error(`No se pudieron guardar las cuotas de ${anio}. Probá de nuevo.`);
+  cuotasPorAnio[anio] = datos;
+  saveSnapshotToCache();
+}
+
+// Antes de tocar un adherente: si falta guardar el año anterior, se guarda primero. Si falla, el
+// error corta el cambio (si no, se perderían las cuotas viejas).
+async function asegurarCuotasAnioAnterior() {
+  const anio = +today().slice(0,4) - 1;
+  if (anio < CUOTAS_ANIO_DESDE || cuotasPorAnio[anio]) return;
+  await guardarCuotasAnio(String(anio));
+}
+
+// Año que se puede guardar con el botón: el anterior si quedó sin guardar o, en diciembre, el que
+// termina. El resto del año no se ofrece: congelaría las cuotas del año en curso.
+function anioCuotasAGuardar() {
+  const [y, m] = today().split("-").map(Number);
+  if (y - 1 >= CUOTAS_ANIO_DESDE && !cuotasPorAnio[y-1]) return String(y - 1);
+  return m === 12 ? String(y) : "";
+}
+
+function avisoCuotasAnio() {
+  const y = +today().slice(0,4);
+  if (cuotasPorAnio[y]) return `Las cuotas de ${y} ya están guardadas. Lo que cambies ahora vale para ${y+1}.`;
+  const anio = anioCuotasAGuardar();
+  if (anio === String(y)) return `Antes de cargar las cuotas de ${y+1}, guardá las de ${y}: así no cambia la deuda de ${y}.`;
+  if (anio) return `Las cuotas de ${anio} se guardan solas antes del primer cambio que hagas.`;
+  if (cuotasPorAnio[y-1]) return `Las cuotas de ${y-1} están guardadas. Lo que cambies ahora vale para ${y}.`;
+  return "";
+}
+
+function renderCuotasAnio() {
+  const anio = anioCuotasAGuardar(), aviso = avisoCuotasAnio();
+  if (!aviso) return "";
+  return `
+    <p class="note" style="margin-bottom:8px">${aviso}</p>
+    ${anio ? `<button class="btn-secondary" id="btn-cuotas-anio" onclick="tocarGuardarCuotas('${anio}')" style="margin-bottom:12px">${cuotasPorAnio[anio] ? "Volver a guardar" : "Guardar"} cuotas de ${anio}</button>` : ""}`;
+}
+
+async function tocarGuardarCuotas(anio) {
+  const btn = document.getElementById("btn-cuotas-anio");
+  if (!btn || btn.disabled) return;
+  const pisar = !!cuotasPorAnio[anio];
+  // Volver a guardar reemplaza lo de ese año por las cuotas de ahora: pide un segundo toque.
+  if (pisar && !btn.dataset.confirm) {
+    btn.dataset.confirm = "1"; btn.textContent = `¿Reemplazar las de ${anio} por las actuales?`;
+    setTimeout(() => { if (!btn.disabled) { btn.dataset.confirm = ""; btn.textContent = `Volver a guardar cuotas de ${anio}`; } }, 4000);
+    return;
+  }
+  btn.disabled = true; btn.textContent = "Guardando…";
+  try {
+    await guardarCuotasAnio(anio, pisar);
+    toast(cuotasPorAnio[anio] ? `Cuotas de ${anio} guardadas ✓` : "No hay adherentes para guardar", cuotasPorAnio[anio] ? "ok" : "err");
+  } catch(e) {
+    toast(isNetworkError(e) ? "Sin conexión: no se guardaron las cuotas" : e.message, "err");
+  }
+  renderEntidades();
+}
+
 // anio: string "YYYY" para filtrar, o "" para todos los años
 function calcAdherentesPorAnio(anio) {
   const movs6 = movimientos.filter(m =>
     esMovAdherente(m) && (!anio || m.fecha.slice(0,4) === anio)
   );
   const map = {};
-  for (const a of adherentes) {
+  for (const a of cuotasDelAnio(anio)) {
     map[a.nombre] = { adherente: a.nombre, cuotaMensual: a.cuotaMensual||0, cuotasAnuales: a.cuotasAnuales||0, totalAportado: 0, movs: [] };
   }
   for (const m of movs6) {
@@ -7743,7 +7936,7 @@ function calcPendientesMesActual() {
   }
   let totalPendiente = 0;
   const pendientePorNombre = {};
-  for (const a of adherentes) {
+  for (const a of cuotasDelAnio(mesActual.slice(0,4))) {
     const aportado = aportadoPorNombre[a.nombre] || 0;
     const cuota = a.cuotaMensual || 0;
     if (cuota > 0) {
@@ -7767,7 +7960,8 @@ function calcPendientesMesActual() {
 // siempre "sin adherentes" en Resumen > Mensual aunque tenga aportes reales cargados.
 function calcPendientesEnMes(mes) {
   const aportadoPorNombre = {};
-  const nombres = new Set(adherentes.map(a => a.nombre));
+  const delAnio = cuotasDelAnio(mes.slice(0,4));
+  const nombres = new Set(delAnio.map(a => a.nombre));
   for (const m of movimientos) {
     if (!esMovAdherente(m)) continue;
     const key = m.adherente || (m.codRubro === "42" ? "⛽ Combustible" : "Sin adherente");
@@ -7775,7 +7969,7 @@ function calcPendientesEnMes(mes) {
     if (mesFromRecord(m) === mes) aportadoPorNombre[key] = (aportadoPorNombre[key] || 0) + montoAdherente(m);
   }
   const cuotaPorNombre = {};
-  for (const a of adherentes) cuotaPorNombre[a.nombre] = a.cuotaMensual || 0;
+  for (const a of delAnio) cuotaPorNombre[a.nombre] = a.cuotaMensual || 0;
 
   const pendientes = [];
   for (const nombre of nombres) {
@@ -9435,14 +9629,14 @@ function setEntidadesTab(tab) { entidadesTab = tab; renderEntidades(); }
 
 // ── Partidos ──────────────────────────────────────────────────
 function renderPartidos() {
-  const sorted = [...partidos].sort((a,b) => b.fecha.localeCompare(a.fecha));
+  const sorted = [...partidos].sort(cmpPartidoReciente);
   const list = sorted.map(p => {
     const fd = p.fecha ? p.fecha.slice(8)+"/"+p.fecha.slice(5,7)+"/"+p.fecha.slice(0,4) : "";
     const condBadge = p.condicion === "LOCAL"
       ? `<span style="font-size:10px;color:var(--green);border:1px solid var(--green);padding:1px 5px;border-radius:4px">L</span>`
       : `<span style="font-size:10px;color:var(--blue);border:1px solid var(--blue);padding:1px 5px;border-radius:4px">V</span>`;
     const torneoBadge = p.torneo
-      ? `<span style="font-size:10px;color:var(--accent);border:1px solid var(--accent);padding:1px 5px;border-radius:4px">${esc(p.torneo)}</span>`
+      ? `<span style="font-size:10px;color:var(--accent);border:1px solid var(--accent);padding:1px 5px;border-radius:4px">${esc(torneoConAnio(p))}</span>`
       : "";
     return `
     <div class="entity-item">
@@ -9529,9 +9723,8 @@ async function savePartido(partidoId) {
   if (!fecha)  { toast("Ingresá una fecha", "err"); return; }
   if (!rival)  { toast("Ingresá el rival", "err"); return; }
   if (!nfecha) { toast("Ingresá el número de fecha", "err"); return; }
-  const dupFecha = partidos.some(p => p.id !== partidoId && p.activo !== false
-    && normStr(p.torneo) === normStr(torneo) && normStr(p.numeroFecha) === normStr(nfecha));
-  if (dupFecha) { toast("Ya hay un partido con ese número de fecha en ese torneo", "err"); return; }
+  const repetido = partidoRepetido({ id: partidoId, fecha, torneo, numeroFecha: nfecha });
+  if (repetido) { toast(msgPartidoRepetido(repetido), "err"); return; }
   const partido = partidoId
     ? { id:partidoId, fecha, rival, numeroFecha:nfecha, condicion, torneo, entradasDamas, entradasCaballeros }
     : { fecha, rival, numeroFecha:nfecha, condicion, torneo, entradasDamas, entradasCaballeros };
@@ -11056,6 +11249,7 @@ function renderAdherentes() {
 
   return `
     <button class="btn-secondary" onclick="openAdherenteModal(null)" style="margin-bottom:12px">+ Agregar Adherente</button>
+    ${renderCuotasAnio()}
     <div class="search-wrap" style="margin-bottom:10px">
       <span class="search-icon">🔍</span>
       <input class="inp" type="search" placeholder="Buscar adherente…" value="${esc(adhSearch)}"
@@ -11098,6 +11292,7 @@ function openAdherenteModal(adherenteId) {
             <input class="inp" id="adh-cuotas-anuales" type="number" placeholder="ej: 8" value="${a&&a.cuotasAnuales?a.cuotasAnuales:""}" oninput="updateAdhCompromisoPreview()">
           </div>
           <p class="note" id="adh-compromiso-preview"></p>
+          ${avisoCuotasAnio() ? `<p class="note">${avisoCuotasAnio()}</p>` : ""}
         </div>
         ${a ? `<p class="cfg-note">Se conservan sus ${movimientos.filter(m => m.adherenteId ? m.adherenteId === a.id : normStr(m.adherente) === normStr(a.nombre)).length} movimientos y sus cuotas: si cambiás el nombre, se actualiza en todos.</p>` : ""}
         <div class="modal-footer">
@@ -11139,6 +11334,7 @@ async function saveAdherenteModal(adherenteId) {
   setBtnState(btnId, "saving");
   if (cambioNombre) showOverlay("Actualizando movimientos…");
   try {
+    await asegurarCuotasAnioAnterior();
     const r = await Storage.saveAdherente(adherente);
     if (!r.ok) throw new Error(r.error || "Error");
     if (adherenteId) {
@@ -11184,6 +11380,7 @@ async function deleteAdherente(id) {
   const btn = document.getElementById(btnId);
   if (btn) { btn.disabled = true; btn.textContent = "Eliminando…"; }
   try {
+    await asegurarCuotasAnioAnterior();
     const r = await Storage.deleteAdherente(id);
     if (!r.ok) throw new Error(r.error || "Error");
     adherentes = adherentes.filter(a => a.id !== id);
@@ -11435,19 +11632,22 @@ function pjRubroContraLabel(cod) {
 }
 
 /** Etiqueta corta del partido de un premio ("—" si no tiene ninguno asociado). */
-function pjPartidoLabel(partidoId) {
+function pjPartidoLabel(partidoId, anioActual) {
   if (!partidoId) return "—";
   const p = partidos.find(x => x.id === partidoId);
   if (!p) return "partido borrado";
-  return (p.numeroFecha ? p.numeroFecha + " · " : "") + p.rival;
+  return conAnioPartido((p.numeroFecha ? p.numeroFecha + " · " : "") + p.rival, p, anioActual);
 }
 
 /** "Piamonte 15/09": el partido de un premio en corto, para el detalle inline. Lleva la fecha
  *  porque el rival solo no alcanza: contra el mismo equipo se juega ida y vuelta. */
-function pjPartidoCorto(partidoId) {
+function pjPartidoCorto(partidoId, anioActual) {
   const p = partidos.find(x => x.id === partidoId);
   if (!p) return "partido borrado";
-  return p.rival + (p.fecha ? " " + p.fecha.slice(8, 10) + "/" + p.fecha.slice(5, 7) : "");
+  return pjPartidoRivalFecha(p, anioActual);
+}
+function pjPartidoRivalFecha(p, anioActual) {
+  return conAnioPartido(p.rival + (p.fecha ? " " + p.fecha.slice(8, 10) + "/" + p.fecha.slice(5, 7) : ""), p, anioActual);
 }
 
 /**
@@ -11689,7 +11889,7 @@ function pjItemsDeFilas(filas) {
 }
 
 function renderPagoPartido() {
-  const sorted = [...partidos].sort((a,b) => b.fecha.localeCompare(a.fecha));
+  const sorted = [...partidos].sort(cmpPartidoReciente);
   if (!sorted.length) return '<p class="note">Todavía no hay partidos cargados (Entidades → Partidos).</p>';
   if (!pjPartidoSel || !sorted.some(p => p.id === pjPartidoSel)) pjPartidoSel = sorted[0].id;
 
@@ -12622,7 +12822,7 @@ function renderLiquidacionModal() {
       : "";
     return `
       <div class="pj-desc-item">
-        <span style="flex:1;min-width:0">${esc(p.etiqueta || pjDescPartido(p))} ${rubro}</span>
+        <span style="flex:1;min-width:0">${esc(p.etiqueta || conAnioPartido(pjDescPartido(p), partidos.find(x => x.id === ((p.partidosIncluidos || [])[0] || p.partidoId))))} ${rubro}</span>
         <span class="mono" style="${esDesc?'color:var(--red)':''}">${fmtSigned(p.montoFinal)}</span>
         ${acciones}
       </div>`;
@@ -13387,18 +13587,43 @@ function pjMarcarJugadores(valor) {
   pjTransfRecalc();
 }
 
+/**
+ * Partidos que Transferencias ofrece de entrada, del más nuevo al más viejo: los del año en curso,
+ * los de los últimos 60 días (en enero, los de fin de año), los ya tildados y cualquiera con un
+ * pago pendiente, por viejo que sea. El resto queda detrás de "Ver anteriores".
+ */
+function pjPartidosALaVista(hoy) {
+  hoy = hoy || today();
+  const d = new Date(hoy + "T00:00:00");
+  d.setDate(d.getDate() - 60);
+  const desde = d.getFullYear() + "-" + pad2(d.getMonth()+1) + "-" + pad2(d.getDate());
+  const conPendiente = new Set();
+  pagosJugadores.forEach(p => {
+    if (p.estado !== "pendiente") return;
+    if (p.partidoId) conPendiente.add(p.partidoId);
+    (p.partidosIncluidos || []).forEach(id => conPendiente.add(id));
+  });
+  return partidos.filter(p => anioPartido(p) === hoy.slice(0, 4) || String(p.fecha || "") >= desde
+      || pjPartidosSel.includes(p.id) || conPendiente.has(p.id))
+    .sort(cmpPartidoReciente);
+}
+
 // Arranca SIN ninguna fecha tildada. Antes se precargaban las que tuvieran algo pendiente, pero
 // eso daba un total de entrada que mezclaba fechas que no se iban a pagar juntas; el número sólo
 // significa algo cuando lo armó el usuario eligiendo las fechas de esta transferencia.
 function renderTransferencias() {
-  const sorted = [...partidos].sort((a,b) => b.fecha.localeCompare(a.fecha));
+  const sorted = [...partidos].sort(cmpPartidoReciente);
   if (!sorted.length) return '<p class="note">Todavía no hay partidos cargados.</p>';
 
-  const chips = sorted.map(p => {
-    const fd = p.fecha ? p.fecha.slice(8)+"/"+p.fecha.slice(5,7) : "";
+  const aLaVista  = pjPartidosALaVista();
+  const cuantosAnteriores = sorted.length - aLaVista.length;
+  const chips = (pjVerAnteriores ? sorted : aLaVista).map(p => {
+    const fd = p.fecha ? " · " + p.fecha.slice(8)+"/"+p.fecha.slice(5,7) : "";
     const activo = pjPartidosSel.includes(p.id);
-    return `<button class="pill ${activo?'active':''}" onclick="pjToggleChip('${p.id}')">${esc(p.rival)} · ${fd}</button>`;
-  }).join("");
+    return `<button class="pill ${activo?'active':''}" onclick="pjToggleChip('${p.id}')">${esc(conAnioPartido(p.rival + fd, p))}</button>`;
+  }).join("") + (cuantosAnteriores
+    ? `<button class="btn-sm" onclick="pjVerAnteriores=!pjVerAnteriores; renderPagosJugadores()">${pjVerAnteriores ? "Ocultar anteriores" : `Ver anteriores (${cuantosAnteriores})`}</button>`
+    : "");
 
   const partidosSel = sorted.filter(p => pjPartidosSel.includes(p.id));
 
@@ -13511,7 +13736,7 @@ function renderTransferencias() {
     </tr>`;
   }).join("");
 
-  const partidoCols = partidosSel.map(p => `<th>${esc(p.rival)}<br>${p.fecha?p.fecha.slice(8)+"/"+p.fecha.slice(5,7):""}</th>`).join("");
+  const partidoCols = partidosSel.map(p => `<th>${esc(p.rival)}<br>${esc(conAnioPartido(p.fecha?p.fecha.slice(8)+"/"+p.fecha.slice(5,7):"", p))}</th>`).join("");
 
   // Los premios de fechas no tildadas no se muestran, pero tampoco se esconden en silencio: sin
   // este aviso, un premio de una fecha vieja no se cobra nunca y nadie sabe que existe.
@@ -13729,11 +13954,11 @@ function exportarTransferencias() {
 
   // Mismo orden que las columnas de la tabla (ver renderTransferencias).
   const partidosSel = [...partidos]
-    .sort((a,b) => b.fecha.localeCompare(a.fecha))
+    .sort(cmpPartidoReciente)
     .filter(p => pjPartidosSel.includes(p.id));
 
   const encabezado = ["Jugador"]
-    .concat(partidosSel.map(p => p.rival + (p.fecha ? " " + p.fecha.slice(8) + "/" + p.fecha.slice(5,7) : "")))
+    .concat(partidosSel.map(p => pjPartidoRivalFecha(p)))
     .concat(["Sueldo/Acumulado", "Premios/Ajustes", "Total", "Alias/CBU"]);
 
   const lineas = filas.map(tr => {

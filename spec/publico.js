@@ -130,4 +130,18 @@ sembrar("2026-06-30");
 const conAbril = datosPublicos().periodos[0].meses.filter(m => m.label === "Abr")[0];
 check("abril, con el partido de visitante, también", conAbril && conAbril.temporada === true);
 
+// ── 8 · Lavado de indumentaria ─────────────────────────────────
+// El sitio agrupa por la categoría del movimiento: el rubro 65 entra solo, sin mapearlo en ningún lado.
+seccion("8 · El lavado (65) entra con Indumentaria y no toca gastos de cancha");
+sembrar("2026-03-31");
+const LAV = H.rubro(65);
+H.SHEETS["Movimientos"].appendRow(mov({id:"m20", fecha:"2026-03-16", cod:"35", cat:LAV.cat, egreso:70000}));
+H.SHEETS["Movimientos"].appendRow(mov({id:"m21", fecha:"2026-03-16", cod:"65", cat:LAV.cat, egreso:18000, partidoId:"p1"}));
+const conLav = datosPublicos().periodos[0];
+igual("35 y 65 salen juntos en la misma categoría",
+      conLav.categorias.filter(c => c.nombre === "Indumentaria y Equipamiento").map(c => c.egresos), [88000]);
+const susLav = conLav.partidos.filter(x => x.rival === "Susanense")[0];
+igual("gastos de cancha igual que antes", susLav.gastosCancha, susanense.gastosCancha);
+igual("el lavado va a otros del partido", susLav.otros - susanense.otros, -18000);
+
 resumen();

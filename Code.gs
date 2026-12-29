@@ -247,6 +247,7 @@ const RUBROS_MAP = {
   "33":  { nombre:"BIENES DE USO",                        cat:"Obras y Mant. Cancha" },
   "35":  { nombre:"INDUMENTARIA Y MERCH.",                cat:"Indumentaria y Equipamiento" },
   "27":  { nombre:"PELOTAS - EQUIPO DEPORTIVO",           cat:"Indumentaria y Equipamiento" },
+  "65":  { nombre:"LAVADO DE INDUMENTARIA",               cat:"Indumentaria y Equipamiento" },
   "9":   { nombre:"INTERESES Y GASTOS CUENTA",            cat:"Administrativos y Financieros" },
   "10":  { nombre:"LIGA - FICHAJES Y MULTAS",             cat:"Administrativos y Financieros" },
   "28":  { nombre:"LIBRERÍA",                             cat:"Administrativos y Financieros" },

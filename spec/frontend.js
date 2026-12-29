@@ -2519,6 +2519,69 @@ igual("al guardar un movimiento de grupo se toman los integrantes de hoy", app.m
 igual("y uno de un jugador suelto no guarda nada", app.miembrosGrupoParaGuardar("PEREZ", "j2"), []);
 app.movimientos = []; app.grupos = []; app.jugadores = [];
 
+// ══════════════════════════════════════════════════════════════
+// Rubro 65 · LAVADO DE INDUMENTARIA (el catálogo y el guardado se prueban en spec/eventos.js)
+// ══════════════════════════════════════════════════════════════
+seccion("Lavado de indumentaria · buscador de Nuevo movimiento");
+{
+  const getElementById = app.document.getElementById;
+  const drop = { innerHTML: "", querySelectorAll: () => [] };
+  app.document.getElementById = id => (id === "ss-rubro-drop" ? drop : null);
+  const cods = () => [...drop.innerHTML.matchAll(/data-cod="([^"]+)"/g)].map(m => m[1]);
+  app.filterRubros("");
+  const grupo = drop.innerHTML.split('<div class="ss-group">').find(g => g.startsWith("Indumentaria y Equipamiento<")) || "";
+  igual("aparece dentro de Indumentaria y Equipamiento",
+        [...grupo.matchAll(/data-cod="([^"]+)"/g)].map(m => m[1]).sort(), ["27", "35", "65"]);
+  app.filterRubros("lavado");
+  igual("escribiendo \"lavado\" sale sólo ese", cods(), ["65"]);
+  app.document.getElementById = getElementById;
+}
+app.F = Object.assign(app.buildDefaultF(), { tipo: "EGRESO", codRubro: "65", partidoId: "" });
+check("sin partido no avisa: es opcional", !app.faltaPartido());
+
+seccion("Lavado de indumentaria · Resumen › Mensual");
+sembrarPartido();
+{
+  const setContent = app.setContent, sharedMes = app.sharedMes, subTab = app.resumenSubTab;
+  let pantalla = "";
+  app.setContent = html => { pantalla = html; };
+  app.sharedMes = "2026-08"; app.resumenSubTab = "mensual";
+  app.catResExpandido.add("Indumentaria y Equipamiento");
+  /** Egreso de una fila (categoría o rubro) de la tabla que se dibuja. */
+  const egresoDe = nombre => {
+    app.renderResumen();
+    const tr = pantalla.split("<tr").find(t => new RegExp(">(?:[▾▸] )?" + nombre.replace(/\./g, "\\.") + "<").test(t));
+    const m = tr && tr.match(/<td class="egr"[^>]*>([^<]*)</);
+    return m ? m[1] : null;
+  };
+  app.movimientos.push(mov("35", "EGRESO", 70000));
+  igual("antes: la categoría es sólo el 35", egresoDe("Indumentaria y Equipamiento"), app.fmt(70000));
+  app.movimientos.push(mov("65", "EGRESO", 18000));
+  igual("el lavado suma en la categoría", egresoDe("Indumentaria y Equipamiento"), app.fmt(88000));
+  igual("tiene su propio renglón",        egresoDe("LAVADO DE INDUMENTARIA"),      app.fmt(18000));
+  igual("y el total del 35 no cambia",    egresoDe("INDUMENTARIA Y MERCH."),       app.fmt(70000));
+  app.catResExpandido.delete("Indumentaria y Equipamiento");
+  app.setContent = setContent; app.sharedMes = sharedMes; app.resumenSubTab = subTab;
+}
+
+seccion("Lavado de indumentaria · Por partido, igual que el 35");
+{
+  /** La fila del partido con los movimientos de siempre más, si se pide, un egreso de ese rubro. */
+  const filaCon = cod => {
+    sembrarPartido();
+    if (cod) app.movimientos.push(mov(cod, "EGRESO", 18000, { id: "x", concepto: "Lavado" }));
+    return app.calcPartidoResumenRows().find(r => r.p.id === "p1");
+  };
+  const montos = f => Object.assign({ netoBuffet: f.netoBuffet, totalNeto: f.totalNeto }, f.pg, { movs: null });
+  const base = filaCon(""), con35 = filaCon("35"), con65 = filaCon("65");
+  igual("todas las columnas dan lo mismo que con el 35", montos(con65), montos(con35));
+  igual("gastos de cancha no cambia", con65.pg.gastosCancha, base.pg.gastosCancha);
+  igual("suma en otros egresos",      con65.pg.otrosEgr - base.pg.otrosEgr, 18000);
+  igual("y baja el total neto",       con65.totalNeto - base.totalNeto, -18000);
+  check("aparece en el detalle del partido", con65.pg.movs.some(m => m.codRubro === "65" && m.montoAplicado === -18000));
+}
+app.movimientos = [];
+
 console.log("\n" + "═".repeat(64));
 console.log(_fail === 0 ? `TODO OK — ${_ok} verificaciones` : `${_fail} FALLARON — ${_ok} ok`);
 process.exitCode = _fail === 0 ? 0 : 1;

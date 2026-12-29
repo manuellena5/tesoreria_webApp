@@ -66,6 +66,11 @@ Jugadores y Cuerpo Técnico · Gastos Médicos · Gastos Operativos Cancha · Ob
 Indumentaria y Equipamiento · Administrativos y Financieros · Movilidad · Eventos ·
 Otros / Internos · Internos.
 
+Rubros de Indumentaria y Equipamiento: 35 INDUMENTARIA Y MERCH. (compra y venta), 27 PELOTAS -
+EQUIPO DEPORTIVO y 65 LAVADO DE INDUMENTARIA (lavado de camisetas y ropa del plantel; se carga
+como egreso, con partido opcional; en Resumen › Por partido va a otros egresos, no a gastos de
+cancha).
+
 ---
 
 ## 3. Pantallas
@@ -335,7 +340,7 @@ cargan el `<script>` de index.html en Node.
 | grupos.js | Integrantes de grupo guardados en el movimiento (alta, edición, Fijar integrantes) |
 | adherentes.js | Cuota neta de adherentes: devoluciones de rubro 6 restan, otros rubros no |
 | pendientes.js | Cola offline: borrar altas y ediciones pendientes, que la cola no se trabe |
-| eventos.js | Rubros de eventos 54–64: catálogos front/back iguales y `migrarRubrosEventos` |
+| eventos.js | Rubros de eventos 54–64: catálogos front/back iguales y `migrarRubrosEventos`. Rubro 65 (lavado): único, igual en front y back, y guardado con su nombre y categoría (en Resumen, Por partido y buscador se prueba en frontend.js) |
 | cambio_anio.js | Cambio de año: repetidos y filtro de torneo por año, saldo acumulado con el historial (igual a Resumen › Mensual) y "Viene de", año en las etiquetas de partidos, partidos a la vista en Transferencias, cuotas de adherentes de cada año |
 | eventos_fechas.js | Fechas dentro de un evento: columna nueva en hojas viejas, un solo nivel, no borrar con fechas, `checkIntegridad`, sitio público, Resumen › Eventos sin doble conteo y por mes, filtro y selectores, eventos viejos sin cambios |
 
@@ -357,6 +362,7 @@ a partir del historial de git.
 
 | Fecha | Cambio |
 |---|---|
+| 2026-12-29 | Rubro nuevo 65 LAVADO DE INDUMENTARIA (Indumentaria y Equipamiento), para cargar el lavado aparte de la compra y venta de indumentaria (35). Se puede asociar a un partido sin ser obligatorio; en Por partido suma en otros egresos, no en gastos de cancha. |
 | 2026-12-24 | Adherentes: las cuotas de cada año quedan guardadas (botón en diciembre, o solas antes del primer cambio del año siguiente), así actualizarlas en 2027 no cambia la deuda de 2026. |
 | 2026-12-23 | Cambio de año: el control de partidos repetidos y el filtro de Resumen › Por partido distinguen el año (sale de la fecha; la hoja no cambia); el saldo acumulado de Movimientos suma todo el historial y muestra "Viene de 2026"; los ajustes pasan a sumar en el acumulado (Movimientos y Resumen › Mensual); los partidos de otro año llevan el año en selectores y etiquetas; Transferencias muestra los partidos recientes o con pagos pendientes, y el resto con "Ver anteriores". |
 | 2026-12-13 | Fechas dentro de un evento: columna `Eventos.EventoPadreID` (un solo nivel). "Pertenece a…" en el modal, fechas indentadas en Entidades, selector de evento agrupado ("Nocturno (general)" / "Nocturno · Fecha 3"), el filtro por un padre incluye sus fechas, Resumen › Eventos con una fila por evento raíz que se despliega por fecha, y el sitio público agrupa por padre. No se puede borrar un evento con fechas. Movimientos no cambia. |

@@ -642,6 +642,18 @@ igual("el EGRESO toma el rubro de la ficha",   egr12()[3], "18");
 igual("y el INGRESO mantiene el suyo",         movRows().find(m => m[18] === "INGRESO")[3], "35");
 igual("el egreso sigue por el bruto",          Number(egr12()[7]), 100);
 
+// El selector de contrapartida ofrece todo el catálogo del front: el rubro 65 (lavado) tiene que
+// estar también en el del servidor, que es de donde salen el nombre y la categoría de este ingreso.
+sembrar();
+const idLav12 = handleAction({ action: "savePagoJugador", pago: {
+  jugadorId:"j2", jugadorNombre:"PEREZ", partidosIncluidos: [], montoBase: -20, ajuste: 0,
+  motivoAjuste: "", montoFinal: -20, estado: "pendiente", etiqueta: "Lavado", mes: "2026-06",
+  tipo: "descuento", partidoId: "", codRubroContra: "65"
+}}).id;
+confirmar([sueldoJ2(100), idLav12]);
+igual("un descuento imputado al lavado sale con nombre y categoría",
+      movRows().find(m => m[18] === "INGRESO").slice(3, 6), ["65", "LAVADO DE INDUMENTARIA", "Indumentaria y Equipamiento"]);
+
 seccion("13 · El override del modal de liquidación");
 const confirmarCon = (ids, cod) => handleAction({
   action: "confirmarPagosJugadores", ids, cuenta: "MACRO", medioPago: "TRANSFERENCIA",
